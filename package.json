@@ -1,0 +1,15 @@
+{
+  "name": "satellite-explorer-data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The scheduled job that publishes the Satellite Map App's data. Data only; nothing here is an app.",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "h5wasm": "0.10.3",
+    "satellite.js": "7.2.0",
+    "sharp": "0.35.6"
+  }
+}

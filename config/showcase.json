@@ -1,0 +1,172 @@
+{
+  "slug": "satellite-map-app",
+  "repo": {
+    "dataRepo": "BrandonChurch93/satellite-explorer-data"
+  },
+  "data": {
+    "mode": "live",
+    "base": "https://BrandonChurch93.github.io/satellite-explorer-data/",
+    "pollMinutes": 20,
+    "keepHours": 72,
+    "indexMaxBytes": 20000,
+    "job": {
+      "cron": "7,27,47 * * * *",
+      "keepAliveDays": 50,
+      "fetchLimitSeconds": 180
+    },
+    "celestrak": {
+      "url": "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv",
+      "minGapMinutes": 125,
+      "minRows": 10000,
+      "groups": [
+        "stations",
+        "gps-ops",
+        "weather",
+        "geo",
+        "visual"
+      ],
+      "groupsEveryDays": 7,
+      "gapSeconds": 10,
+      "credit": "Orbit data: CelesTrak (celestrak.org)",
+      "fallback": "The last good file stays with its age shown; after three counted 403 answers in a row the elements task alone moves to the Vercel Cron function",
+      "sameDownloadSeconds": 120
+    },
+    "elements": {
+      "copyEveryHours": 12
+    },
+    "gcat": {
+      "url": "https://planet4589.org/space/gcat/tsv/derived/active.tsv",
+      "satcatUrl": "https://planet4589.org/space/gcat/tsv/cat/satcat.tsv",
+      "satcat100kUrl": "https://planet4589.org/space/gcat/tsv/cat/satcat100k.tsv",
+      "orgsUrl": "https://planet4589.org/space/gcat/tsv/tables/orgs.tsv",
+      "everyHours": 24,
+      "satcatEveryDays": 7,
+      "credit": "Satellite facts: data from GCAT (J. McDowell, planet4589.org/space/gcat)",
+      "fallback": "Keep the last good catalog.json; a satellite with no row shows its CelesTrak name and no facts"
+    },
+    "issPath": {
+      "url": "https://nasa-public-data.s3.amazonaws.com/iss-coords/current/ISS_OEM/ISS.OEM_J2K_EPH.txt",
+      "everyHours": 12,
+      "credit": "ISS trajectory: NASA/JSC",
+      "fallback": "SGP4 on the CelesTrak row; the pass label adds Predicted"
+    },
+    "onboard": {
+      "everyHours": 3,
+      "maxCalls": 2,
+      "dropAfterDays": 7,
+      "modules": {
+        "25544": [
+          "ISS (",
+          "POISK"
+        ],
+        "48274": [
+          "CSS ("
+        ]
+      },
+      "credit": "Crew data: The Space Devs, Launch Library 2",
+      "fallback": "Ships counted from the element rows with data.onboard.modules; people words dropped after data.onboard.dropAfterDays",
+      "url": "https://ll.thespacedevs.com/2.3.0/space_stations/{id}/?mode=detailed",
+      "stations": {
+        "25544": 4,
+        "48274": 18
+      }
+    },
+    "clouds": {
+      "bucket": "https://noaa-gmgsi-pds.s3.amazonaws.com/",
+      "width": 4096,
+      "height": 2048,
+      "quality": 80,
+      "invert": false,
+      "fadeDegrees": 2,
+      "dropAfterHours": 24,
+      "credit": "NOAA Global Mosaic of Geostationary Satellite Imagery (GMGSI) was accessed on {date} from https://registry.opendata.aws/noaa-gmgsi.",
+      "fallback": "The last good cloud picture with its age; on Vercel a GIBS daily true-color layer",
+      "clearSky": {
+        "file": "state/clear-sky.png",
+        "width": 1024,
+        "height": 512,
+        "minHours": 24,
+        "rowShare": 0.9
+      }
+    },
+    "itsView": {
+      "west": {
+        "catalog": 51850,
+        "folder": "GOES18",
+        "layer": "GOES-West_ABI_GeoColor",
+        "over": "the Pacific"
+      },
+      "east": {
+        "catalog": 60133,
+        "folder": "GOES19",
+        "layer": "GOES-East_ABI_GeoColor",
+        "over": "the Americas"
+      },
+      "url": "https://cdn.star.nesdis.noaa.gov/{folder}/ABI/FD/GEOCOLOR/{name}",
+      "stillSize": "1808x1808",
+      "playSize": "678x678",
+      "playStepMinutes": 60,
+      "listEveryMinutes": 60,
+      "stepMinutes": 10,
+      "maxHeads": 6,
+      "keepHours": 25,
+      "credit": "GeoColor: CIRA/NOAA",
+      "fallback": "The GIBS GeoColor layer of that craft at the same time; then the last cached picture with its true time"
+    },
+    "gibs": {
+      "base": "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/",
+      "dailyLagDays": 2,
+      "credit": "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS).",
+      "fallback": "The shipped far-Earth pictures show through"
+    },
+    "terrain": {
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "credit": "Terrain: Mapzen / Tilezen Joerd and sources",
+      "fallback": "The near Earth is drawn on the far Earth's shipped height; From the Ground draws a level line and drops the terrain name"
+    },
+    "sky": {
+      "halpha": true
+    },
+    "swarm": {
+      "stepSeconds": 1
+    },
+    "kind": {
+      "COM": "Communications satellite",
+      "IMG": "Earth-imaging satellite",
+      "IMG-R": "Radar satellite",
+      "NAV": "Navigation satellite",
+      "MET": "Weather satellite",
+      "TECH": "Test satellite",
+      "SIG": "Signals satellite",
+      "AST": "Space telescope",
+      "SS": "Spacecraft",
+      "other": "Satellite"
+    },
+    "staleAfter": {
+      "elementsHours": 6,
+      "cloudsHours": 3,
+      "goesMinutes": 90
+    },
+    "moon": {
+      "credit": "The Moon: NASA's Scientific Visualization Studio"
+    }
+  },
+  "world": {
+    "clouds": {
+      "clearSkyDays": 3,
+      "polarFade": [
+        65,
+        72.7
+      ],
+      "coverLo": 0.04,
+      "coverHi": 0.4,
+      "topMinKm": 1,
+      "topMaxKm": 15,
+      "heightScale": 3,
+      "noiseAmount": 0.5,
+      "shadowOffset": 0.00075,
+      "shadowStrength": 0.6,
+      "crossfadeSeconds": 60
+    }
+  }
+}

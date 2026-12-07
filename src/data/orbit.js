@@ -1,0 +1,154 @@
+// Orbit math, shared by the page's worker and by the helpers (kit/spec/DATA.md, Orbit math in the browser;
+// Sunlight and shadow). Plain JavaScript with its types beside it, so a .mjs helper calls it with no loader.
+// Nothing here reads a clock: every function takes the moment it is asked about.
+import { degreesLat, degreesLong, eciToEcf, eciToEcfVelocity, eciToGeodetic, gstime, jday, json2satrec, propagate, shadowFraction, sunPos } from 'satellite.js'
+
+/** The header row of the elements file, as the source writes it (DATA.md, source 1). */
+export const ELEMENTS_HEADER = 'OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT'
+
+/** The ten fields turned with Number(); EPOCH stays text. */
+export const NUMBER_FIELDS = ['NORAD_CAT_ID', 'MEAN_MOTION', 'ECCENTRICITY', 'INCLINATION', 'RA_OF_ASC_NODE', 'ARG_OF_PERICENTER', 'MEAN_ANOMALY', 'BSTAR', 'MEAN_MOTION_DOT', 'MEAN_MOTION_DDOT']
+
+/** The fields that, when equal to a station's, make a row part of that station (DATA.md, What each satellite is, Folding). */
+export const FOLD_FIELDS = ['EPOCH', 'MEAN_MOTION', 'ECCENTRICITY', 'INCLINATION', 'RA_OF_ASC_NODE', 'ARG_OF_PERICENTER', 'MEAN_ANOMALY']
+
+/** Words for numbers: one mile in km, the Sun's unit in km. */
+export const KM_PER_MILE = 1.609344
+export const KM_PER_AU = 149597870.7
+
+const DEG = Math.PI / 180
+const ARCSEC = DEG / 3600
+const MS_PER_DAY = 86400000
+
+/**
+ * The elements file as rows. Each row keeps every column as the source wrote it (text) under `text`,
+ * and carries the ten number fields as numbers. Throws when the header is not the source's own.
+ */
+export function parseElements(csv) {
+  const lines = csv.split(/\r?\n/)
+  if (lines[0] !== ELEMENTS_HEADER) throw new Error('the elements file does not start with the header row of its source')
+  const names = ELEMENTS_HEADER.split(',')
+  const rows = []
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === '') continue
+    const cells = lines[i].split(',')
+    if (cells.length !== names.length) throw new Error(`line ${i + 1} of the elements file has ${cells.length} values, not ${names.length}`)
+    const row = {}
+    for (let c = 0; c < names.length; c += 1) row[names[c]] = cells[c]
+    for (const field of NUMBER_FIELDS) row[field] = Number(row[field])
+    row.text = lines[i]
+    rows.push(row)
+  }
+  return rows
+}
+
+/** A row as the library's record. Never from two-line elements. */
+export const toSatrec = (row) => json2satrec(row)
+
+/** The time of a row's elements, as a Date (EPOCH is UTC with no Z). */
+export const epochOf = (row) => new Date(row.EPOCH.endsWith('Z') ? row.EPOCH : `${row.EPOCH}Z`)
+
+/** True when two rows share epoch and elements, text against text. */
+export function sameElements(a, b) {
+  return FOLD_FIELDS.every((field) => (field === 'EPOCH' ? a.EPOCH === b.EPOCH : a[field] === b[field]))
+}
+
+const length = (v) => Math.hypot(v.x, v.y, v.z)
+
+/** The Sun at a moment: rsun in AU (the frame of `propagate`), its Earth-fixed unit direction, the point under it. */
+export function sunAt(date) {
+  const { rsun } = sunPos(jday(date))
+  const ecf = eciToEcf(rsun, gstime(date))
+  const r = length(ecf)
+  const direction = { x: ecf.x / r, y: ecf.y / r, z: ecf.z / r }
+  return { rsun, direction, latitude: Math.asin(direction.z) / DEG, longitude: Math.atan2(direction.y, direction.x) / DEG }
+}
+
+/** What a TEME state is over the turning Earth at a moment: Earth-fixed km, the point under it, height, speed, shadow. */
+export function describeState(position, velocity, date, sun = sunAt(date)) {
+  const gmst = gstime(date)
+  const ecf = eciToEcf(position, gmst)
+  const geodetic = eciToGeodetic(position, gmst)
+  const shadow = shadowFraction(sun.rsun, position)
+  return {
+    teme: position,
+    velocity,
+    ecf,
+    ecfVelocity: eciToEcfVelocity(position, velocity, gmst),
+    latitude: degreesLat(geodetic.latitude),
+    longitude: degreesLong(geodetic.longitude),
+    height: geodetic.height,
+    speed: length(velocity),
+    shadow,
+    sunlit: shadow < 0.5,
+  }
+}
+
+/** Where a satellite is at a moment, or null when the library cannot place it (it is then not drawn and not counted). */
+export function placeAt(satrec, date, sun) {
+  const state = propagate(satrec, date)
+  if (!state || !state.position || !state.velocity) return null
+  const { position, velocity } = state
+  if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return null
+  return describeState(position, velocity, date, sun)
+}
+
+const r1 = (a, v) => { const c = Math.cos(a); const s = Math.sin(a); return { x: v.x, y: c * v.y + s * v.z, z: -s * v.y + c * v.z } }
+const r2 = (a, v) => { const c = Math.cos(a); const s = Math.sin(a); return { x: c * v.x - s * v.z, y: v.y, z: s * v.x + c * v.z } }
+const r3 = (a, v) => { const c = Math.cos(a); const s = Math.sin(a); return { x: c * v.x + s * v.y, y: -s * v.x + c * v.y, z: v.z } }
+
+/**
+ * The turns from J2000 to TEME at a moment (DATA.md, Orbit math in the browser, The conversion):
+ * precession (IAU 1976), then nutation in two terms. Returns a function for vectors; velocities take the same turns.
+ */
+export function j2000ToTeme(date) {
+  const T = (date.getTime() / MS_PER_DAY + 2440587.5 - 2451545.0) / 36525
+  const zeta = (2306.2181 * T + 0.30188 * T * T + 0.017998 * T * T * T) * ARCSEC
+  const theta = (2004.3109 * T - 0.42665 * T * T - 0.041833 * T * T * T) * ARCSEC
+  const z = (2306.2181 * T + 1.09468 * T * T + 0.018203 * T * T * T) * ARCSEC
+  const omega = (125.04452 - 1934.136261 * T) * DEG
+  const L = (280.4665 + 36000.7698 * T) * DEG
+  const eps = (23.439291 - 0.0130042 * T) * DEG
+  const dpsi = (-17.2 * Math.sin(omega) - 1.32 * Math.sin(2 * L)) * ARCSEC
+  const deps = (9.2 * Math.cos(omega) + 0.57 * Math.cos(2 * L)) * ARCSEC
+  return (v) => {
+    const meanOfDate = r3(-z, r2(theta, r3(-zeta, v)))
+    return r3(dpsi * Math.cos(eps), r1(-(eps + deps), r3(-dpsi, r1(eps, meanOfDate))))
+  }
+}
+
+/**
+ * The station's state from its path at a moment: cubic Hermite between the two states either side, using their
+ * velocities. states: [[unix seconds, x, y, z, vx, vy, vz]], times rising. Null outside the path.
+ */
+export function pathStateAt(states, date) {
+  const t = date.getTime() / 1000
+  if (states.length < 2 || t < states[0][0] || t > states[states.length - 1][0]) return null
+  let lo = 0
+  let hi = states.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (states[mid][0] <= t) lo = mid
+    else hi = mid
+  }
+  const a = states[lo]
+  const b = states[hi]
+  const h = b[0] - a[0]
+  const s = (t - a[0]) / h
+  const s2 = s * s
+  const s3 = s2 * s
+  const h00 = 2 * s3 - 3 * s2 + 1
+  const h10 = s3 - 2 * s2 + s
+  const h01 = -2 * s3 + 3 * s2
+  const h11 = s3 - s2
+  const d00 = (6 * s2 - 6 * s) / h
+  const d10 = 3 * s2 - 4 * s + 1
+  const d01 = (-6 * s2 + 6 * s) / h
+  const d11 = 3 * s2 - 2 * s
+  const p = (i) => h00 * a[i] + h10 * h * a[i + 3] + h01 * b[i] + h11 * h * b[i + 3]
+  const v = (i) => d00 * a[i] + d10 * a[i + 3] + d01 * b[i] + d11 * b[i + 3]
+  return { position: { x: p(1), y: p(2), z: p(3) }, velocity: { x: v(1), y: v(2), z: v(3) } }
+}
+
+/** The straight distance between two points, km. */
+export const distanceKm = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
