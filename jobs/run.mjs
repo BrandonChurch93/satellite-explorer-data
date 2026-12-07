@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fetchOnce, pause } from './fetch.mjs'
-import { runJob } from './job.mjs'
+import { blockedLine, runJob } from './job.mjs'
 import { bringPrevious } from './previous.mjs'
 import { home, readSettings } from './settings.mjs'
 
@@ -55,3 +55,5 @@ if (!packed) {
 }
 const ran = tasks.filter((task) => task.ran)
 console.log(`job: ${ran.length} tasks ran, ${ran.filter((task) => task.refused).length} refused a file; index.json lists ${Object.keys(index.files).length} files`)
+// The last line of a run on a blocked runner says so (kit/spec/DATA.md, A blocked runner).
+if (blockedLine(index) !== null) console.log(`job: ${blockedLine(index)}`)

@@ -54,7 +54,20 @@ const stampOf = (date) => `${date.toISOString().slice(0, 16).replace(/[-:]/g, ''
 const stampTime = (stamp) => Date.parse(`${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:00Z`)
 
 /** An index.json with nothing published. */
-export const blankIndex = () => ({ made: null, files: {}, elementsCopies: [], cloudHours: [], clearSky: { hours: 0 }, goes: { west: [], east: [] }, notes: { counted403: 0, ships: {}, goes: {}, clouds: {} } })
+export const blankIndex = () => ({ made: null, files: {}, elementsCopies: [], cloudHours: [], clearSky: { hours: 0 }, goes: { west: [], east: [] }, notes: { counted403: 0, noAnswer: 0, firstOfRow: null, blockedRunner: null, ships: {}, goes: {}, clouds: {} } })
+
+/**
+ * How many tries of the elements source in a row, a counted 403 or no answer at all, make the blocked-runner case
+ * (kit/spec/DATA.md, The scheduled job, A blocked runner: "three"). The settings hold no key for it.
+ */
+export const BLOCKED_AFTER = 3
+
+/** The job's last line when the runner is blocked from the elements source, or null. */
+export function blockedLine(index) {
+  const blocked = index.notes?.blockedRunner
+  if (!blocked) return null
+  return `a blocked runner: ${blocked.tries} tries of the elements source in a row gave no file (${blocked.noAnswer} with no answer, ${blocked.counted403} counted HTTP 403) since ${blocked.since}; the elements task alone moves to the Vercel Cron function (kit/spec/DATA.md, A blocked runner)`
+}
 
 /** The time named in the body of a CelesTrak 403 ("... at 2026-03-26 08:10:22 UTC"), as milliseconds, or null. */
 export function timeInBody(body) {
@@ -87,7 +100,10 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
 
   let index = blankIndex()
   if (have('index.json')) index = { ...blankIndex(), ...JSON.parse(read('index.json').toString('utf8')) }
+  // An index written before no-answer tries were counted: a last try with no answer is the first of its row.
+  const uncounted = index.notes?.noAnswer === undefined && index.files['elements.csv']?.status === 0
   index.notes = { ...blankIndex().notes, ...(index.notes ?? {}) }
+  if (uncounted) { index.notes.noAnswer = 1; index.notes.firstOfRow = index.files['elements.csv'].tried }
 
   const entry = (name) => index.files[name]
   const due = (name, gapMs) => !entry(name)?.tried || nowMs - Date.parse(entry(name).tried) >= gapMs
@@ -130,12 +146,23 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         const named = answer.status === 403 ? timeInBody(answer.bytes.toString('latin1')) : null
         const own = named !== null && lastGood !== null && Math.abs(named - Date.parse(lastGood)) <= data.celestrak.sameDownloadSeconds * 1000
         if (own) { refuse(name, 403, 'not updated yet'); return report.refuse('not updated yet: the source names our own last download; not counted') }
+        // A counted 403 and a try with no answer at all are one row: BLOCKED_AFTER of them, of either kind, with no
+        // good file between, is the blocked-runner case. Any other answer is the source speaking: it is not counted.
+        const counts = answer.status === 403 || answer.status === 0
         if (answer.status === 403) index.notes.counted403 += 1
-        const why = answer.status === 403 ? `HTTP 403, counted, ${index.notes.counted403} in a row` : whyNot(answer)
+        if (answer.status === 0) index.notes.noAnswer += 1
+        const row = index.notes.counted403 + index.notes.noAnswer
+        if (counts && row === 1) index.notes.firstOfRow = nowIso
+        index.notes.blockedRunner = row >= BLOCKED_AFTER ? { tries: row, noAnswer: index.notes.noAnswer, counted403: index.notes.counted403, since: index.notes.firstOfRow } : null
+        const why = counts ? `${whyNot(answer)}, counted, ${row} in a row` : whyNot(answer)
         refuse(name, answer.status, why)
+        if (index.notes.blockedRunner) report.lines.push(blockedLine(index))
         return report.refuse(why)
       }
       index.notes.counted403 = 0
+      index.notes.noAnswer = 0
+      index.notes.firstOfRow = null
+      index.notes.blockedRunner = null
       let rows
       try { rows = checkElements(answer.bytes.toString('latin1'), data.celestrak.minRows, stations[0]) } catch (error) {
         refuse(name, 200, error.message)
