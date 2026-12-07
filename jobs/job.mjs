@@ -439,11 +439,21 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         const count = CLEAR_SKY_BANDS
         const day = new Date(hourTime(stamp)).toISOString().slice(0, 10)
         let bands = null
-        if (state.blockDay && have(c.clearSky.file)) {
-          try { const held = await grayOf(read(c.clearSky.file)); if (held.width === cw && held.height === ch * count * 2) bands = held.gray } catch { bands = null }
+        // Why a state file in hand is not used, said in the run's lines; null where it is used or there is none.
+        let unread = null
+        if (have(c.clearSky.file)) {
+          if (!state.blockDay) unread = 'the index names no block day for it'
+          else {
+            try {
+              const held = await grayOf(read(c.clearSky.file))
+              if (held.width === cw && held.height === ch * count * 2) bands = held.gray
+              else unread = `it is ${held.width} by ${held.height}, and this form's is ${cw} by ${ch * count * 2}`
+            } catch (error) { unread = `it cannot be read (${error.message})` }
+          }
         }
         const daysOn = bands ? Math.round((Date.parse(day) - Date.parse(state.blockDay)) / DAY) : 0
-        if (daysOn < 0) bands = null
+        if (daysOn < 0) { bands = null; unread = `its block day ${state.blockDay} is after this hour` }
+        if (unread) report.lines.push(`${stamp}: the state file ${c.clearSky.file} in hand is not used: ${unread}; the bands start again from this hour`)
         const anew = bands === null
         // A block is world.clouds.clearSkyDays days: at its end the present block becomes the one before.
         const blocksOn = bands ? Math.floor(daysOn / days) : 0
