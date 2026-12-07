@@ -39,17 +39,11 @@ export const CLOUD_FOLDER = 'GMGSI_LW'
 // two degrees each side (and all longitudes for the tropics) is the builder's own. MEASURED on the three hours
 // of `data -- --clouds 3` (Dec 7, 2026): cloud 0 to 255 read 15.4, 22.8 and 27.6 in the desert box and 38.2, 38.6
 // and 39.2 in the tropics box, the tropics cloudier in each.
-// The clear-sky state's form (lead's ruling, Dec 7, 2026). Constants here until the settings hold their keys:
-// data.clouds.clearSky.bands, standingFrom, standingTo, leadOff and minHours (below, each beside its key).
-export const CLEAR_SKY_BANDS = 8
-export const STANDING_FROM = 60
-export const STANDING_TO = 100
-// How much of the bands' lead is taken off the level, 0 to 1 (clouds.mjs, referenceOf): data.clouds.clearSky.leadOff.
-export const LEAD_OFF = 0.5
-// The hours of a day's worth of bands before a cell's own level is trusted: two days at each time of day (measured
-// on Dec 3 to 5, 2026: with one day held the deep cloud of that day is in the level and is drawn thin).
-// data.clouds.clearSky.minHours, which is 24 in the settings until they change.
-export const CLEAR_SKY_MIN_HOURS = 48
+// The clear-sky state's form is the settings' own: data.clouds.clearSky.bands (the bands of a day, in each of the
+// state's two blocks), standingFrom and standingTo, leadOff (how much of the bands' lead is taken off the level,
+// 0 to 1; clouds.mjs, referenceOf) and minHours (the hours of a day's worth of bands before a cell's own level is
+// trusted: two days at each time of day; measured on Dec 3 to 5, 2026: with one day held the deep cloud of that
+// day is in the level and is drawn thin).
 export const DESERT_BOX = [[21, 25], [11, 15]]
 export const TROPICS_BOX = [[3, 7], [-180, 180]]
 // The tasks in the order they run.
@@ -66,12 +60,6 @@ const stampTime = (stamp) => Date.parse(`${stamp.slice(0, 4)}-${stamp.slice(4, 6
 
 /** An index.json with nothing published. */
 export const blankIndex = () => ({ made: null, files: {}, elementsCopies: [], cloudHours: [], clearSky: { hours: 0 }, goes: { west: [], east: [] }, notes: { counted403: 0, noAnswer: 0, firstOfRow: null, blockedRunner: null, ships: {}, goes: {}, clouds: {} } })
-
-/**
- * How many tries of the elements source in a row, a counted 403 or no answer at all, make the blocked-runner case
- * (kit/spec/DATA.md, The scheduled job, A blocked runner: "three"). The settings hold no key for it.
- */
-export const BLOCKED_AFTER = 3
 
 /** The job's last line when the runner is blocked from the elements source, or null. */
 export function blockedLine(index) {
@@ -157,14 +145,15 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         const named = answer.status === 403 ? timeInBody(answer.bytes.toString('latin1')) : null
         const own = named !== null && lastGood !== null && Math.abs(named - Date.parse(lastGood)) <= data.celestrak.sameDownloadSeconds * 1000
         if (own) { refuse(name, 403, 'not updated yet'); return report.refuse('not updated yet: the source names our own last download; not counted') }
-        // A counted 403 and a try with no answer at all are one row: BLOCKED_AFTER of them, of either kind, with no
+        // A counted 403 and a try with no answer at all are one row: data.celestrak.blockedAfter of them (DATA.md,
+        // The scheduled job, A blocked runner), of either kind, with no
         // good file between, is the blocked-runner case. Any other answer is the source speaking: it is not counted.
         const counts = answer.status === 403 || answer.status === 0
         if (answer.status === 403) index.notes.counted403 += 1
         if (answer.status === 0) index.notes.noAnswer += 1
         const row = index.notes.counted403 + index.notes.noAnswer
         if (counts && row === 1) index.notes.firstOfRow = nowIso
-        index.notes.blockedRunner = row >= BLOCKED_AFTER ? { tries: row, noAnswer: index.notes.noAnswer, counted403: index.notes.counted403, since: index.notes.firstOfRow } : null
+        index.notes.blockedRunner = row >= numberOf(data, 'celestrak.blockedAfter') ? { tries: row, noAnswer: index.notes.noAnswer, counted403: index.notes.counted403, since: index.notes.firstOfRow } : null
         const why = counts ? `${whyNot(answer)}, counted, ${row} in a row` : whyNot(answer)
         refuse(name, answer.status, why)
         if (index.notes.blockedRunner) report.lines.push(blockedLine(index))
@@ -434,9 +423,9 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         // invert false: 255 of the source is the coldest cloud top (measured on the first file).
         const warmth = plainWarmth(grid, c.width, c.height, !c.invert)
         const cells = cellsOf(warmth, c.width, c.height, cw, ch)
-        // The state: two blocks of CLEAR_SKY_BANDS bands (clouds.mjs, nextBands). A file of another size is the
+        // The state: two blocks of data.clouds.clearSky.bands bands (clouds.mjs, nextBands). A file of another size is the
         // state of an older form, and one that is missing or unreadable is no state: the bands start from the hour.
-        const count = CLEAR_SKY_BANDS
+        const count = numberOf(data, 'clouds.clearSky.bands')
         const day = new Date(hourTime(stamp)).toISOString().slice(0, 10)
         let bands = null
         // Why a state file in hand is not used, said in the run's lines; null where it is used or there is none.
@@ -464,7 +453,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         bandHours[band] += 1
         bands = nextBands(bands, cells, count, band, blocksOn)
         const hours = bandHours.reduce((sum, value) => sum + value, 0)
-        const { reference, own, standing } = referenceOf(bands, cells, cw, ch, { count, hourOfDay, bandHours, minHours: CLEAR_SKY_MIN_HOURS, rowShare: c.clearSky.rowShare, standingFrom: STANDING_FROM, standingTo: STANDING_TO, leadOff: LEAD_OFF })
+        const { reference, own, standing } = referenceOf(bands, cells, cw, ch, { count, hourOfDay, bandHours, minHours: numberOf(data, 'clouds.clearSky.minHours'), rowShare: c.clearSky.rowShare, standingFrom: numberOf(data, 'clouds.clearSky.standingFrom'), standingTo: numberOf(data, 'clouds.clearSky.standingTo'), leadOff: numberOf(data, 'clouds.clearSky.leadOff') })
         const cloud = cloudOf(warmth, c.width, c.height, reference, cw, ch, grid, fade)
         const name = `clouds/${stamp}.webp`
         const picture = await webpOf(cloud, c.width, c.height, c.quality)

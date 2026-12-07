@@ -10,7 +10,7 @@
     "keepHours": 72,
     "indexMaxBytes": 20000,
     "job": {
-      "cron": "7,27,47 * * * *",
+      "cron": "17,37,57 * * * *",
       "keepAliveDays": 50,
       "fetchLimitSeconds": 180
     },
@@ -29,7 +29,8 @@
       "gapSeconds": 10,
       "credit": "Orbit data: CelesTrak (celestrak.org)",
       "fallback": "The last good file stays with its age shown; after three counted 403 answers in a row the elements task alone moves to the Vercel Cron function",
-      "sameDownloadSeconds": 120
+      "sameDownloadSeconds": 120,
+      "blockedAfter": 3
     },
     "elements": {
       "copyEveryHours": 12
@@ -85,8 +86,12 @@
         "file": "state/clear-sky.png",
         "width": 1024,
         "height": 512,
-        "minHours": 24,
-        "rowShare": 0.9
+        "minHours": 48,
+        "rowShare": 0.9,
+        "bands": 8,
+        "standingFrom": 60,
+        "standingTo": 100,
+        "leadOff": 0.5
       }
     },
     "itsView": {

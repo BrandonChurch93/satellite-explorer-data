@@ -4,6 +4,12 @@
 /** The part of a dated name between the folder and the size (DATA.md, source 6, Dated names). */
 export const PICTURE_KIND = '-ABI-FD-GEOCOLOR-'
 
+/** The reach of "Play the last 24 hours", in hours (DATA.md, Clouds and pictures of the Earth): the kit's number. */
+export const PLAY_HOURS = 24
+
+/** The folder of the GOES satellites' own pictures inside a recorded set (DATA.md, The recorded set): then `<folder>/<dated name>`. */
+export const SET_PICTURES = 'goes/'
+
 const two = (n) => String(n).padStart(2, '0')
 
 /** A moment (ms since 1970 UTC) as the source's dated name: YYYYDDDHHMM_<folder>-ABI-FD-GEOCOLOR-<size>.jpg, DDD the day of the year. */
@@ -20,3 +26,6 @@ export function momentsIn(text, folder, size) {
   for (const match of text.matchAll(names)) found.add(Date.UTC(Number(match[1]), 0, Number(match[2]), Number(match[3]), Number(match[4])))
   return [...found].sort((a, b) => a - b)
 }
+
+/** A picture's name inside a recorded set: the set's folder for them, the craft's folder, the dated name. */
+export const setPictureName = (ms, folder, size) => `${SET_PICTURES}${folder}/${datedName(ms, folder, size)}`

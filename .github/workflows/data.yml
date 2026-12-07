@@ -1,4 +1,4 @@
-# The only workflow of this repo.
+# The data repo's only workflow. It goes to .github/workflows/data.yml there.
 # Each run brings the last publication into site/, runs the tasks that are due and deploys site/ as a Pages
 # bundle. No data file is ever committed: site/ is not tracked, and the only commit this workflow can make is one
 # line in keepalive.txt.
