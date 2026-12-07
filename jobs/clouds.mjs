@@ -121,35 +121,80 @@ export function cellsOf(warmth, width, height, cellsWide, cellsHigh) {
   return out
 }
 
+/** Which band an hour of the day feeds: the one whose hour of the day is nearest; halfway goes to the later. */
+export const bandOf = (hourOfDay, count) => Math.floor((hourOfDay * count) / 24 + 0.5) % count
+
 /**
- * The bands of the state file after one more hour: band 0 the present UTC day, band k the day k days back.
- * bands: the state as it was (cells times (days + 1) values) or null to start; daysOn: whole UTC days from the
- * state's day to the hour's. A band takes the warmer of itself and the hour; at a new day the bands move down.
+ * The state file after one more hour. It holds two blocks of `count` bands, the present block of days first and
+ * the block before it after; band k is the hour 24 * k / count of the day and holds each cell's warmest value
+ * in the hours nearest to it. state: as it was, or null to start. band: the band this hour feeds.
+ * blocksOn: 0 in the present block; 1 when a new block begins (the present one becomes the one before and the
+ * oldest drops); 2 or more when both are too old and all starts from the hour in hand.
  */
-export function nextBands(bands, cells, days, daysOn) {
+export function nextBands(state, cells, count, band, blocksOn) {
   const size = cells.length
-  const out = new Uint8Array(size * (days + 1))
-  if (bands && bands.length === out.length && daysOn >= 0) for (let band = 0; band + daysOn <= days; band += 1) out.set(bands.subarray(band * size, (band + 1) * size), (band + daysOn) * size)
-  for (let i = 0; i < size; i += 1) if (cells[i] > out[i]) out[i] = cells[i]
+  const block = size * count
+  const out = new Uint8Array(block * 2)
+  if (state && state.length === out.length) {
+    if (blocksOn === 0) out.set(state)
+    else if (blocksOn === 1) out.set(state.subarray(0, block), block)
+  }
+  const from = band * size
+  for (let i = 0; i < size; i += 1) if (cells[i] > out[from + i]) out[from + i] = cells[i]
   return out
 }
 
 /**
- * Each cell's clear-sky level: the warmest of its bands. While the hours held are under minHours, the warmer of
- * that and the level that rowShare of its row of latitude is colder than in this hour.
+ * Each cell's clear-sky level at an hour of the day: the warmest it was at this time of day over the days held.
+ * A band's value is the warmer of its two blocks; between two bands' hours the level lies on the straight line
+ * between them (a cell one band has not seen takes the other's).
+ * A band holds the warmest of the hours nearest its own, so on ground that is warming or cooling the line lies
+ * too warm by about the change of the hours a band reaches either side of its own: (24 / count - 1) / 2 hours of
+ * the slope between the two bands. leadOff, 0 to 1, is the share of that lead taken off the level.
+ * bandHours: the hours each band of the state has taken, both blocks. A band is trusted once it holds its share
+ * of minHours hours (minHours / count); until both bands either side of the hour are, the level is the first-day
+ * kind: the warmer of the cell's and the level that rowShare of its row of latitude is colder than in this hour.
+ * Cloud that stood in a cell at this time of day on every day held is in the level itself. Where a trusted level
+ * is more than standingFrom gray steps below its row's level it is taken as such cloud and moved toward the row's
+ * level, wholly at standingTo.
+ * Gives { reference, own, standing }: the levels, whether they are the cells' own, how many cells were moved.
  */
-export function referenceOf(bands, cells, cellsWide, cellsHigh, { hours, minHours, rowShare }) {
+export function referenceOf(state, cells, cellsWide, cellsHigh, { count, hourOfDay, bandHours, minHours, rowShare, standingFrom, standingTo, leadOff }) {
   const size = cellsWide * cellsHigh
-  const out = new Uint8Array(size)
-  for (let at = 0; at < bands.length; at += 1) if (bands[at] > out[at % size]) out[at % size] = bands[at]
-  if (hours >= minHours) return out
+  const block = size * count
+  const at = (hourOfDay * count) / 24
+  const low = Math.floor(at) % count
+  const high = (low + 1) % count
+  const share = at - Math.floor(at)
+  const held = (band) => (bandHours[band] ?? 0) + (bandHours[count + band] ?? 0)
+  const own = held(low) >= minHours / count && held(high) >= minHours / count
+  // The share of the difference of the two bands that is the bands' lead.
+  const lead = (leadOff * (24 / count - 1)) / 2 / (24 / count)
+  const warmest = (band, i) => Math.max(state[band * size + i], state[block + band * size + i])
+  const reference = new Uint8Array(size)
+  let standing = 0
   for (let y = 0; y < cellsHigh; y += 1) {
     const row = [...cells.subarray(y * cellsWide, (y + 1) * cellsWide)].filter((value) => value > 0).sort((a, b) => a - b)
-    if (row.length === 0) continue
-    const level = row[Math.min(row.length - 1, Math.floor(rowShare * row.length))]
-    for (let x = 0; x < cellsWide; x += 1) if (out[y * cellsWide + x] > 0 && level > out[y * cellsWide + x]) out[y * cellsWide + x] = level
+    const rowLevel = row.length === 0 ? 0 : row[Math.min(row.length - 1, Math.floor(rowShare * row.length))]
+    for (let x = 0; x < cellsWide; x += 1) {
+      const i = y * cellsWide + x
+      const a = warmest(low, i)
+      const b = warmest(high, i)
+      let level = a === 0 ? b : b === 0 ? a : a * (1 - share) + b * share
+      if (level === 0) continue
+      if (!own) level = Math.max(level, rowLevel)
+      else {
+        if (a > 0 && b > 0) level = Math.max(1, level - Math.abs(b - a) * lead)
+        if (rowLevel - level > standingFrom) {
+          const t = Math.min(1, (rowLevel - level - standingFrom) / (standingTo - standingFrom))
+          level += (rowLevel - level) * t * t * (3 - 2 * t)
+          standing += 1
+        }
+      }
+      reference[i] = Math.round(level)
+    }
   }
-  return out
+  return { reference, own, standing }
 }
 
 /** How much of a row's cloud is kept: 1 inside, falling to 0 over the last fadeDegrees before the grid's edge. */

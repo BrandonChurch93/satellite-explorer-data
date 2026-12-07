@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, resolve } from 'node:path'
 import { ELEMENTS_HEADER } from '../src/data/orbit.js'
 import { tmpdir } from 'node:os'
-import { boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
+import { bandOf, boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
 import { numberOf } from './settings.mjs'
 import { datedName, momentsIn } from '../src/data/pictures.js'
 import { checkElements, foldedInto, makeCatalog, makeGroups, makeIssPath, newestEpoch, parseGcat } from './shapes.mjs'
@@ -39,6 +39,17 @@ export const CLOUD_FOLDER = 'GMGSI_LW'
 // two degrees each side (and all longitudes for the tropics) is the builder's own. MEASURED on the three hours
 // of `data -- --clouds 3` (Dec 7, 2026): cloud 0 to 255 read 15.4, 22.8 and 27.6 in the desert box and 38.2, 38.6
 // and 39.2 in the tropics box, the tropics cloudier in each.
+// The clear-sky state's form (lead's ruling, Dec 7, 2026). Constants here until the settings hold their keys:
+// data.clouds.clearSky.bands, standingFrom, standingTo, leadOff and minHours (below, each beside its key).
+export const CLEAR_SKY_BANDS = 8
+export const STANDING_FROM = 60
+export const STANDING_TO = 100
+// How much of the bands' lead is taken off the level, 0 to 1 (clouds.mjs, referenceOf): data.clouds.clearSky.leadOff.
+export const LEAD_OFF = 0.5
+// The hours of a day's worth of bands before a cell's own level is trusted: two days at each time of day (measured
+// on Dec 3 to 5, 2026: with one day held the deep cloud of that day is in the level and is drawn thin).
+// data.clouds.clearSky.minHours, which is 24 in the settings until they change.
+export const CLEAR_SKY_MIN_HOURS = 48
 export const DESERT_BOX = [[21, 25], [11, 15]]
 export const TROPICS_BOX = [[3, 7], [-180, 180]]
 // The tasks in the order they run.
@@ -364,11 +375,14 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
           }
         }
         const all = [...new Set([...had, ...found])].sort((a, b) => a - b)
-        const fresh = all.filter((moment) => !had.includes(moment)).length
+        // New: a time stamp inside the hours kept that the list did not hold (the folder's list names days of
+        // older pictures, which are not counted).
+        const kept = all.filter((moment) => all.at(-1) - moment <= numberOf(data, 'itsView.keepHours') * HOUR)
+        const fresh = kept.filter((moment) => !had.includes(moment)).length
         // At least one new time stamp, else the list stays as it was.
         if (fresh > 0) {
           anyNew = true
-          index.goes[side] = all.filter((moment) => all.at(-1) - moment <= numberOf(data, 'itsView.keepHours') * HOUR).map((moment) => stampOf(new Date(moment)))
+          index.goes[side] = kept.map((moment) => stampOf(new Date(moment)))
         }
         if (fresh === 0 && why === null) why = 'no new time stamp; the list stays'
         index.notes.goes[side] = { listed: state.listed, tried: status === null ? state.tried ?? null : nowIso, status: status ?? state.status ?? null, why: fresh > 0 ? null : why }
@@ -382,7 +396,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       const c = data.clouds
       const days = world.clouds.clearSkyDays
       const fade = numberOf(data, 'clouds.fadeDegrees')
-      const state = { tried: null, status: null, why: null, day: null, bandHours: [], kind: null, ...(index.notes.clouds ?? {}) }
+      const kept = index.notes.clouds ?? {}
+      const state = { tried: kept.tried ?? null, status: kept.status ?? null, why: kept.why ?? null, blockDay: kept.blockDay ?? null, bandHours: kept.bandHours ?? [], kind: kept.kind ?? null }
       const hourTime = (stamp) => Date.parse(`${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:00:00Z`)
       const newest = [...index.cloudHours].sort().at(-1)
       // The hour after the newest published one has not begun: nothing new can be in the bucket.
@@ -393,13 +408,15 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       const usable = ({ stamp }) => hourTime(stamp) <= nowMs && !index.cloudHours.includes(stamp) && (!newest || hourTime(stamp) > hourTime(newest))
       // Today's list, then a day further back while the lists read hold fewer hours than are wanted.
       for (let back = 0; back <= Math.ceil(cloudCount / 24); back += 1) {
-        if (back >= 1 && found.filter(({ stamp }) => hourTime(stamp) <= nowMs).length >= cloudCount) break
+        if (back >= 1 && new Set(found.filter(({ stamp }) => hourTime(stamp) <= nowMs).map(({ stamp }) => stamp)).size >= cloudCount) break
         const day = new Date(nowMs - back * DAY).toISOString().slice(0, 10).split('-').join('/')
         const list = await call(`${c.bucket}?list-type=2&prefix=${CLOUD_FOLDER}/${day}/`, report)
         if (list.status !== 200) { end(list.status, `the bucket's list: ${whyNot(list)}`); return report.refuse(`the bucket's list: ${whyNot(list)}`) }
         for (const [, key, y, m, d, h] of list.bytes.toString('utf8').matchAll(/<Key>([^<]*_s(\d{4})(\d{2})(\d{2})(\d{2})\d*_e\d+_c\d+\.nc)<\/Key>/g)) found.push({ key, stamp: `${y}${m}${d}T${h}Z` })
       }
-      const fresh = found.filter(usable).sort((a, b) => hourTime(a.stamp) - hourTime(b.stamp)).slice(-cloudCount)
+      // Two files of one hour are in the bucket now and then (2026-12-03 06Z held two): the one listed last is taken.
+      const one = new Map(found.filter(usable).map((file) => [file.stamp, file]))
+      const fresh = [...one.values()].sort((a, b) => hourTime(a.stamp) - hourTime(b.stamp)).slice(-cloudCount)
       if (fresh.length === 0) { end(200, 'no new hour in the bucket'); report.lines.push(`no new hour in the bucket; the newest published is ${newest ?? 'none'}`); return }
       let status = 200
       let why = null
@@ -417,35 +434,42 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         // invert false: 255 of the source is the coldest cloud top (measured on the first file).
         const warmth = plainWarmth(grid, c.width, c.height, !c.invert)
         const cells = cellsOf(warmth, c.width, c.height, cw, ch)
-        let bands = null
-        if (state.day && have(c.clearSky.file)) {
-          try { const held = await grayOf(read(c.clearSky.file)); if (held.width === cw && held.height === ch * (days + 1)) bands = held.gray } catch { bands = null }
-        }
+        // The state: two blocks of CLEAR_SKY_BANDS bands (clouds.mjs, nextBands). A file of another size is the
+        // state of an older form, and one that is missing or unreadable is no state: the bands start from the hour.
+        const count = CLEAR_SKY_BANDS
         const day = new Date(hourTime(stamp)).toISOString().slice(0, 10)
-        const daysOn = bands ? Math.round((Date.parse(day) - Date.parse(state.day)) / DAY) : 0
+        let bands = null
+        if (state.blockDay && have(c.clearSky.file)) {
+          try { const held = await grayOf(read(c.clearSky.file)); if (held.width === cw && held.height === ch * count * 2) bands = held.gray } catch { bands = null }
+        }
+        const daysOn = bands ? Math.round((Date.parse(day) - Date.parse(state.blockDay)) / DAY) : 0
         if (daysOn < 0) bands = null
-        // A missing or unreadable state file: the bands start from the hour in hand.
-        const before = bands ? state.bandHours : []
-        const bandHours = Array.from({ length: days + 1 }, (_, band) => (band - Math.max(0, daysOn) >= 0 ? before[band - Math.max(0, daysOn)] ?? 0 : 0))
-        bandHours[0] += 1
-        bands = nextBands(bands, cells, days, Math.max(0, daysOn))
+        const anew = bands === null
+        // A block is world.clouds.clearSkyDays days: at its end the present block becomes the one before.
+        const blocksOn = bands ? Math.floor(daysOn / days) : 0
+        const before = bands && state.bandHours.length === count * 2 ? state.bandHours : []
+        const bandHours = Array.from({ length: count * 2 }, (_, band) => (blocksOn === 0 ? before[band] ?? 0 : blocksOn === 1 && band >= count ? before[band - count] ?? 0 : 0))
+        const hourOfDay = new Date(hourTime(stamp)).getUTCHours()
+        const band = bandOf(hourOfDay, count)
+        bandHours[band] += 1
+        bands = nextBands(bands, cells, count, band, blocksOn)
         const hours = bandHours.reduce((sum, value) => sum + value, 0)
-        const reference = referenceOf(bands, cells, cw, ch, { hours, minHours: c.clearSky.minHours, rowShare: c.clearSky.rowShare })
+        const { reference, own, standing } = referenceOf(bands, cells, cw, ch, { count, hourOfDay, bandHours, minHours: CLEAR_SKY_MIN_HOURS, rowShare: c.clearSky.rowShare, standingFrom: STANDING_FROM, standingTo: STANDING_TO, leadOff: LEAD_OFF })
         const cloud = cloudOf(warmth, c.width, c.height, reference, cw, ch, grid, fade)
         const name = `clouds/${stamp}.webp`
         const picture = await webpOf(cloud, c.width, c.height, c.quality)
         mkdirSync(dirname(at(name)), { recursive: true })
         writeFileSync(at(name), picture)
-        put(c.clearSky.file, await pngOf(bands, cw, ch * (days + 1)), { sourceTime: new Date(hourTime(stamp)).toISOString() })
-        state.day = day
+        put(c.clearSky.file, await pngOf(bands, cw, ch * count * 2), { sourceTime: new Date(hourTime(stamp)).toISOString() })
+        state.blockDay = anew ? day : new Date(Date.parse(state.blockDay) + blocksOn * days * DAY).toISOString().slice(0, 10)
         state.bandHours = bandHours
-        state.kind = hours < c.clearSky.minHours ? 'first-day' : 'own'
+        state.kind = own ? 'own' : 'first-day'
         index.cloudHours = [...index.cloudHours, stamp].sort()
         index.clearSky = { hours }
         report.wrote.push(name)
         if (!report.wrote.includes(c.clearSky.file)) report.wrote.push(c.clearSky.file)
         const sourceGray = (box) => { const value = boxMean(warmth, c.width, c.height, box[0], box[1], true); return value === null ? 'none' : (c.invert ? value : 255 - value).toFixed(1) }
-        report.lines.push(`${stamp}: ${name} ${picture.length.toLocaleString('en-US')} bytes, sha256 ${sha256(picture)}; the reference holds ${hours} hour${hours === 1 ? '' : 's'}: ${state.kind === 'first-day' ? 'the first-day kind' : "each cell's own"}`)
+        report.lines.push(`${stamp}: ${name} ${picture.length.toLocaleString('en-US')} bytes, sha256 ${sha256(picture)}; the reference holds ${hours} hour${hours === 1 ? '' : 's'}: ${own ? `each cell's own at this time of day, ${standing.toLocaleString('en-US')} cells of standing cloud moved toward their row's level` : 'the first-day kind'}`)
         report.lines.push(`${stamp}: the source's gray, desert ${sourceGray(DESERT_BOX)}, tropics ${sourceGray(TROPICS_BOX)}; cloud 0 to 255, desert ${(boxMean(cloud, c.width, c.height, DESERT_BOX[0], DESERT_BOX[1]) ?? 0).toFixed(1)}, tropics ${(boxMean(cloud, c.width, c.height, TROPICS_BOX[0], TROPICS_BOX[1]) ?? 0).toFixed(1)}`)
       }
       // Kept data.keepHours back from the newest; older pictures are dropped.
