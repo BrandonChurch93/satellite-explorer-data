@@ -80,10 +80,45 @@ export function sameElements(a, b, within) {
 }
 
 /**
+ * One entry of the fold list (the published index.json, `folded`: by a station's catalog number, the rows folded
+ * into it): the row's catalog number, then its own EPOCH and elements as they stood when it folded, in the order
+ * of FOLD_FIELDS.
+ */
+export const foldEntry = (row) => [row.NORAD_CAT_ID, ...FOLD_FIELDS.map((field) => row[field])]
+
+/** True where a row in hand is the very row an entry of the fold list names: the same EPOCH and elements to the digit. */
+export const isFoldEntry = (row, entry) => Array.isArray(entry) && entry[0] === row.NORAD_CAT_ID && FOLD_FIELDS.every((field, at) => entry[at + 1] === row[field])
+
+/**
+ * The rows folded into a station (Planner's ruling, Dec 8, 2026): those that share its epoch and elements
+ * (`sameElements`), the station's own row among them, and those the last publication's list names under it
+ * (`listed`) while each one's own row is unchanged. A ship whose row lags an update behind its station's stays
+ * folded so; it leaves when its own row changes and does not equal the station's.
+ */
+export const foldedInto = (rows, station, within, listed = null) => rows.filter((row) => sameElements(row, station, within) || (Array.isArray(listed) && listed.some((entry) => isFoldEntry(row, entry))))
+
+/**
+ * The fold list of the rows in hand: by station, an entry (`foldEntry`) for each row folded into it, the station's
+ * own row left out. `last`: the list of the publication before, or null. A station with no row in hand keeps its
+ * last entries.
+ */
+export function foldList(rows, stations, within, last = null) {
+  const list = {}
+  for (const number of stations) {
+    const station = rows.find((row) => row.NORAD_CAT_ID === number)
+    const kept = Array.isArray(last?.[String(number)]) ? last[String(number)] : null
+    if (station) list[String(number)] = foldedInto(rows, station, within, kept).filter((row) => row !== station).map(foldEntry)
+    else if (kept) list[String(number)] = kept
+  }
+  return list
+}
+
+/**
  * The rows gathered by `sameElements`: for each row, the place in `rows` of the first row of its group. The one
  * gathering behind the fold into a station and the one point of any other rows with the same elements and epoch.
+ * `folded`: the fold list in hand, or null: a row it names under a station, unchanged, is of that station's group.
  */
-export function sameElementGroups(rows, within) {
+export function sameElementGroups(rows, within, folded = null) {
   checked(within)
   const first = new Int32Array(rows.length)
   const byEpoch = new Map()
@@ -110,6 +145,26 @@ export function sameElementGroups(rows, within) {
     }
   }
   for (let at = 0; at < first.length; at += 1) first[at] = head(at)
+  if (folded) {
+    const placeOf = new Map(rows.map((row, at) => [row.NORAD_CAT_ID, at]))
+    for (const [station, entries] of Object.entries(folded)) {
+      const own = placeOf.get(Number(station))
+      if (own === undefined || !Array.isArray(entries)) continue
+      for (const entry of entries) {
+        const at = placeOf.get(entry?.[0])
+        if (at === undefined || first[at] === first[own] || !isFoldEntry(rows[at], entry)) continue
+        // The row leaves its own group (the lowest of the rest leads it then) and joins the station's.
+        const from = first[at]
+        if (from === at) {
+          let lead = -1
+          for (let other = at + 1; other < first.length; other += 1) if (first[other] === at) { if (lead < 0) lead = other; first[other] = lead }
+        }
+        const to = first[own]
+        if (at < to) { for (let other = to; other < first.length; other += 1) if (first[other] === to) first[other] = at; first[at] = at }
+        else first[at] = to
+      }
+    }
+  }
   return first
 }
 

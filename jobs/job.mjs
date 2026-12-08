@@ -9,14 +9,17 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { listLines } from '../src/data/families.js'
-import { ELEMENTS_HEADER } from '../src/data/orbit.js'
+import { ELEMENTS_HEADER, foldEntry, isFoldEntry } from '../src/data/orbit.js'
 import { tmpdir } from 'node:os'
 import { bandOf, boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
+import { dayWords, noteDay, statusWord } from './days.mjs'
 import { halfSlot, slotMinutes } from './next.mjs'
 import { numberOf } from './settings.mjs'
 import { datedName, momentsIn } from '../src/data/pictures.js'
-import { checkElements, foldedInto, makeCatalog, makeGroups, makeIssPath, newestEpoch, parseGcat } from './shapes.mjs'
+import { checkElements, foldList, foldedInto, makeCatalog, makeGroups, makeIssPath, newestEpoch, parseGcat } from './shapes.mjs'
 
+// How a note of the source's own ports begins: a try with no answer keeps it by these words.
+const PORTS_NOTE = 'the source lists'
 // The checks the settings hold no key for.
 // CATALOG_MIN_ROWS: kit/spec/DATA.md, The scheduled job, the table of tasks, the catalog row: "at least 10,000 rows".
 export const CATALOG_MIN_ROWS = 10000
@@ -61,7 +64,7 @@ const stampOf = (date) => `${date.toISOString().slice(0, 16).replace(/[-:]/g, ''
 const stampTime = (stamp) => Date.parse(`${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:00Z`)
 
 /** An index.json with nothing published. */
-export const blankIndex = () => ({ made: null, files: {}, elementsCopies: [], cloudHours: [], clearSky: { hours: 0 }, goes: { west: [], east: [] }, notes: { counted403: 0, noAnswer: 0, firstOfRow: null, blockedRunner: null, ships: {}, goes: {}, clouds: {} } })
+export const blankIndex = () => ({ made: null, files: {}, elementsCopies: [], cloudHours: [], clearSky: { hours: 0 }, goes: { west: [], east: [] }, notes: { counted403: 0, noAnswer: 0, firstOfRow: null, blockedRunner: null, elementsOld: null, ships: {}, fold: { own: {}, left: {} }, goes: {}, clouds: {} } })
 
 /** The job's last line when the runner is blocked from the elements source, or null. */
 export function blockedLine(index) {
@@ -106,6 +109,11 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
   index.notes = { ...blankIndex().notes, ...(index.notes ?? {}) }
   if (uncounted) { index.notes.noAnswer = 1; index.notes.firstOfRow = index.files['elements.csv'].tried }
 
+  // The tries of CelesTrak this run makes, and those of them that only said "not updated yet".
+  const celestrakHost = new URL(data.celestrak.url).host
+  const celestrakTries = []
+  const notUpdated = new Set()
+
   const entry = (name) => index.files[name]
   const due = (name, gapMs) => !entry(name)?.tried || nowMs - Date.parse(entry(name).tried) >= gapMs
   const nextTry = (name, gapMs) => new Date(Date.parse(entry(name).tried) + gapMs).toISOString()
@@ -130,6 +138,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
   }
   const call = async (url, report, method = 'GET') => {
     const answer = await fetcher(url, { 'User-Agent': caller, 'Accept-Encoding': 'gzip, br' }, method)
+    // Every answer of CelesTrak's own host is one of the day's statuses (days.mjs); a copy kept on this machine is no try.
+    if (!answer.kept && new URL(url).host === celestrakHost) celestrakTries.push(answer)
     const line = answer.kept ? `the copy kept on this machine, ${answer.bytes.length.toLocaleString('en-US')} bytes, no source called` : answer.status === 0 ? `no answer (${answer.error ?? 'unknown'})` : `HTTP ${answer.status}, ${answer.bytes.length.toLocaleString('en-US')} bytes`
     report.lines.push(`${method === 'GET' ? '' : `${method} `}${url} : ${line}`)
     if (answer.status !== 200 && answer.bytes.length > 0) report.lines.push(`body: ${answer.bytes.toString('latin1').slice(0, BODY_SHOWN).replace(/\s+/g, ' ')}`)
@@ -137,7 +147,66 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
   }
   const whyNot = (answer) => (answer.status === 0 ? `no answer: ${answer.error ?? 'unknown'}` : `HTTP ${answer.status}`)
   const elementsInHand = () => (have('elements.csv') ? checkElements(read('elements.csv').toString('latin1'), data.celestrak.minRows, stations[0]) : null)
+  // The rows folded into each station (DATA.md, What each satellite is, Folding; Planner's ruling, Dec 8, 2026): the
+  // list is published in the index (`folded`), and a row the last publication folded stays folded while its own
+  // row is unchanged, so a ship whose row lags an update behind its station's is still a ship of it. Made from the
+  // rows in hand and the list before; with the same rows it gives the same list again.
+  const foldsOf = (elements) => {
+    const last = index.folded ?? null
+    index.folded = foldList(elements, stations, data.fold, last)
+    noteLeft(elements, last, index.folded)
+    return index.folded
+  }
+  // A row that leaves the fold while its station's own row stands (Planner's ruling, Dec 8, 2026: it leaves for
+  // that publication, and the case is to be seen): `notes.fold.left` keeps, by station, each such row's catalog
+  // number, the run that saw it leave and, once it is folded again, the run that saw that. One that is still out
+  // when the station's row changes has an orbit of its own and is no case any more; one that folded again is
+  // kept data.keepHours. `notes.fold.own` is each station's own row as last published, to tell that it stood.
+  // A row that is gone from the file has not left the fold: it is not counted. The same rows give the same note.
+  const noteLeft = (elements, last, list) => {
+    const note = index.notes.fold = { own: { ...(index.notes.fold?.own ?? {}) }, left: { ...(index.notes.fold?.left ?? {}) } }
+    for (const number of stations) {
+      const key = String(number)
+      const station = elements.find((row) => row.NORAD_CAT_ID === number)
+      if (!station) continue
+      const stood = isFoldEntry(station, note.own[key])
+      const folded = new Set((list[key] ?? []).map((entry) => entry[0]))
+      let left = Array.isArray(note.left[key]) ? note.left[key] : []
+      if (stood) {
+        for (const [row] of Array.isArray(last?.[key]) ? last[key] : []) {
+          if (!folded.has(row) && elements.some((one) => one.NORAD_CAT_ID === row) && !left.some((one) => one.row === row && one.back === null)) left = [...left, { row, left: nowIso, back: null }]
+        }
+      }
+      left = left.map((one) => (one.back === null && folded.has(one.row) ? { ...one, back: nowIso } : one))
+      if (!stood) left = left.filter((one) => one.back !== null)
+      left = left.filter((one) => one.back === null || nowMs - Date.parse(one.back) <= data.keepHours * HOUR)
+      if (left.length > 0) note.left[key] = left
+      else delete note.left[key]
+      note.own[key] = foldEntry(station)
+    }
+  }
+  // In words: how many rows each station holds, and which of them only the list keeps there.
+  const foldWords = (elements, list) => stations.map((number) => {
+    const station = elements.find((row) => row.NORAD_CAT_ID === number)
+    const entries = list[String(number)] ?? []
+    const lag = station ? entries.filter((entry) => !foldedInto(elements, station, data.fold).some((row) => row.NORAD_CAT_ID === entry[0])).map((entry) => entry[0]) : []
+    const left = index.notes.fold?.left?.[String(number)] ?? []
+    const out = left.filter((one) => one.back === null).map((one) => one.row)
+    const back = left.filter((one) => one.back === nowIso).map((one) => one.row)
+    const rowsOf = (count) => `${count} row${count === 1 ? '' : 's'}`
+    return `${number}: ${entries.length} rows${lag.length > 0 ? `, ${lag.length} of them by the last list alone, their own rows unchanged (${lag.join(', ')})` : ''}${out.length > 0 ? `, ${rowsOf(out.length)} out of the fold that left while the station's row stood (${out.join(', ')})` : ''}${back.length > 0 ? `, ${rowsOf(back.length)} that left so folded again in this run (${back.join(', ')})` : ''}`
+  }).join('; ')
   const catalogInHand = () => (have('catalog.json') ? JSON.parse(read('catalog.json').toString('utf8')) : { made: null, owners: {}, rows: [] })
+
+  // No good elements file for data.keepHours hours (DATA.md, source 1: "If the job has had no 200 from CelesTrak
+  // for `data.keepHours` hours ... the status says so"): noted with the try that first found it, and kept until a
+  // good file lands. The reading of the site prints it while it lasts.
+  const noteOldElements = (report) => {
+    const lastGood = entry('elements.csv')?.fetched ?? null
+    if (lastGood === null || nowMs - Date.parse(lastGood) < data.keepHours * HOUR) return
+    index.notes.elementsOld = { lastGood, since: index.notes.elementsOld?.since ?? nowIso }
+    report.lines.push(`no good elements file since ${lastGood}, over ${data.keepHours} hours (data.keepHours): noted since ${index.notes.elementsOld.since}`)
+  }
 
   const tasks = {
     async elements(report) {
@@ -150,7 +219,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         // A 403 that names the job's own last download only says the source has not updated since (source 1).
         const named = answer.status === 403 ? timeInBody(answer.bytes.toString('latin1')) : null
         const own = named !== null && lastGood !== null && Math.abs(named - Date.parse(lastGood)) <= data.celestrak.sameDownloadSeconds * 1000
-        if (own) { refuse(name, 403, 'not updated yet'); return report.refuse('not updated yet: the source names our own last download; not counted') }
+        if (own) { notUpdated.add(answer); refuse(name, 403, 'not updated yet'); noteOldElements(report); return report.refuse('not updated yet: the source names our own last download; not counted') }
         // A counted 403 and a try with no answer at all are one row: data.celestrak.blockedAfter of them (DATA.md,
         // The scheduled job, A blocked runner), of either kind, with no
         // good file between, is the blocked-runner case. Any other answer is the source speaking: it is not counted.
@@ -162,6 +231,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         index.notes.blockedRunner = row >= numberOf(data, 'celestrak.blockedAfter') ? { tries: row, noAnswer: index.notes.noAnswer, counted403: index.notes.counted403, since: index.notes.firstOfRow } : null
         const why = counts ? `${whyNot(answer)}, counted, ${row} in a row` : whyNot(answer)
         refuse(name, answer.status, why)
+        noteOldElements(report)
         if (index.notes.blockedRunner) report.lines.push(blockedLine(index))
         return report.refuse(why)
       }
@@ -172,8 +242,10 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       let rows
       try { rows = checkElements(answer.bytes.toString('latin1'), data.celestrak.minRows, stations[0]) } catch (error) {
         refuse(name, 200, error.message)
+        noteOldElements(report)
         return report.refuse(error.message)
       }
+      index.notes.elementsOld = null
       put(name, answer.bytes, { sourceTime: newestEpoch(rows) })
       report.wrote.push(name)
       // An older copy for Replay each copyEveryHours, kept keepHours.
@@ -193,6 +265,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         return keep
       })
       report.lines.push(`${rows.length.toLocaleString('en-US')} satellites, every row loads; newest elements ${entry(name).sourceTime}; ${index.elementsCopies.length} older cop${index.elementsCopies.length === 1 ? 'y' : 'ies'} kept`)
+      report.lines.push(`folded into the stations: ${foldWords(rows, foldsOf(rows))}`)
     },
 
     async catalog(report) {
@@ -310,25 +383,40 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       for (const [number, id] of Object.entries(data.onboard.stations)) {
         const station = elements?.find((row) => row.NORAD_CAT_ID === Number(number))
         const prefixes = data.onboard.modules[number] ?? []
-        const byElements = station ? foldedInto(elements, station, data.fold).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))).length : null
+        const byElements = station ? foldedInto(elements, station, data.fold, foldsOf(elements)[number]).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))).length : null
         const kept = last.stations?.[number] ?? { fetched: null, people: null, ships: null }
         out.stations[number] = { fetched: kept.fetched ?? null, people: kept.people ?? null, ships: kept.ships ?? null, shipsByElements: byElements }
-        if (calls >= data.onboard.maxCalls) { faults.push(`${number}: not asked, ${data.onboard.maxCalls} calls a run`); continue }
+        // The note of a difference (DATA.md, On board: "the job notes the difference in `index.json`") is of the
+        // file as it is published: its `since` is the run that first found it and stays while it lasts.
+        const note = (notes) => {
+          if (notes.length > 0) index.notes.ships[number] = { since: index.notes.ships[number]?.since ?? nowIso, what: notes.join('; ') }
+          else delete index.notes.ships[number]
+        }
+        // With no good answer the count kept from the last one is set against the rows of this run, so a
+        // difference that begins or ends between two good answers is noted all the same. What the last good
+        // answer said of the source's own ports stands.
+        const noAnswer = (fault) => {
+          faults.push(`${number}: ${fault}`)
+          const ports = (index.notes.ships[number]?.what ?? '').split('; ').filter((part) => part.startsWith(PORTS_NOTE))
+          const counts = Number.isInteger(kept.ships) && byElements !== null && byElements !== kept.ships ? [`the source counted ${kept.ships} ships when last fetched (${kept.fetched}), the element rows now ${byElements}`] : []
+          note([...ports, ...counts])
+          if (counts.length > 0) report.lines.push(`${number}: ${counts[0]}`)
+        }
+        if (calls >= data.onboard.maxCalls) { noAnswer(`not asked, ${data.onboard.maxCalls} calls a run`); continue }
         calls += 1
         const answer = await call(data.onboard.url.replace('{id}', String(id)), report)
-        if (answer.status !== 200) { status = answer.status; faults.push(`${number}: ${whyNot(answer)}`); continue }
+        if (answer.status !== 200) { status = answer.status; noAnswer(whyNot(answer)); continue }
         let body
         try { body = JSON.parse(answer.bytes.toString('utf8')) } catch { body = null }
         const whole = (value) => Number.isInteger(value) && value >= 0
-        if (!body || !whole(body.onboard_crew) || !whole(body.docked_vehicles)) { faults.push(`${number}: the two numbers are not whole numbers of 0 or more`); continue }
+        if (!body || !whole(body.onboard_crew) || !whole(body.docked_vehicles)) { noAnswer('the two numbers are not whole numbers of 0 or more'); continue }
         // Only the two numbers are kept: no name of a person goes into a published file.
         out.stations[number] = { fetched: nowIso, people: body.onboard_crew, ships: body.docked_vehicles, shipsByElements: byElements }
         const docked = Array.isArray(body.docking_location) ? body.docking_location.filter((port) => port && port.currently_docked).length : null
         const notes = []
-        if (docked !== null && docked !== body.docked_vehicles) notes.push(`the source lists ${docked} ships at its ports and counts ${body.docked_vehicles}`)
+        if (docked !== null && docked !== body.docked_vehicles) notes.push(`${PORTS_NOTE} ${docked} ships at its ports and counts ${body.docked_vehicles}`)
         if (byElements !== null && byElements !== body.docked_vehicles) notes.push(`the source counts ${body.docked_vehicles} ships, the element rows ${byElements}`)
-        if (notes.length > 0) index.notes.ships[number] = { since: index.notes.ships[number]?.since ?? nowIso, what: notes.join('; ') }
-        else delete index.notes.ships[number]
+        note(notes)
         report.lines.push(`${number}: ${body.onboard_crew} people, ${body.docked_vehicles} ships; by the element rows ${byElements ?? 'unknown'}${notes.length > 0 ? `; ${notes.join('; ')}` : ''}`)
       }
       const good = Object.values(out.stations).map((station) => station.fetched).filter(Boolean).sort()
@@ -508,6 +596,21 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
     reports.push(report)
   }
   for (const task of NOT_BUILT) if (!only || only.includes(task)) { log(`${task}: not built yet; nothing fetched, nothing written`); reports.push({ task, ran: false, lines: ['not built yet'], wrote: [], refused: null }) }
+
+  // The fold list is of the rows published with it, whichever tasks ran.
+  try { const rows = elementsInHand(); if (rows) foldsOf(rows) } catch { /* a file that does not load folds nothing new: the last list stands */ }
+
+  // The day's reading (days.mjs; DATA.md, The scheduled job, Proof it works): the first run of a UTC day writes
+  // the ages, every run adds the CelesTrak statuses it saw.
+  const newestCloud = [...index.cloudHours].sort().at(-1)
+  index.days = noteDay(index.days, {
+    nowMs,
+    elementsFetched: entry('elements.csv')?.fetched ?? null,
+    cloudsNewestMs: newestCloud ? Date.parse(`${newestCloud.slice(0, 4)}-${newestCloud.slice(4, 6)}-${newestCloud.slice(6, 8)}T${newestCloud.slice(9, 11)}:00:00Z`) : null,
+    statuses: celestrakTries.map((answer) => statusWord(answer.status, notUpdated.has(answer))),
+    daysKept: numberOf(data, 'job.daysKept'),
+  })
+  log(`day: ${dayWords(index.days.at(-1))}; ${index.days.length} day${index.days.length === 1 ? '' : 's'} kept`)
 
   // What is in the folder and not in the index is not published.
   index.made = nowIso

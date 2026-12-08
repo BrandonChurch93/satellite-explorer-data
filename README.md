@@ -48,4 +48,4 @@ relied on.
   younger starts the next.
 - What stops it: disable the workflow, then cancel the run that is waiting.
 
-The settings are in `config/showcase.json`: the part of the app's own settings that the job reads (`slug`, `repo.dataRepo`, `data` and `world.clouds`), copied from the app's repo.
+The settings are in `config/showcase.json`: the part of the app's own settings that the job reads (`slug`, `repo.dataRepo`, `data` and `world.clouds.clearSkyDays`), copied from the app's repo.

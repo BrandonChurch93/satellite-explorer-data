@@ -30,7 +30,7 @@ try { before = await bringPrevious({ base: data.base, folder, fetcher: fetchOnce
   console.error(`job: ${error.message}; nothing is published by this run, and what is public stays`)
   process.exit(1)
 }
-console.log(before.first ? 'job: nothing is published yet: the first run' : before.unpublished ? `job: nothing is public, and this folder holds the last run's own files (made ${before.made}): ${before.kept.length} files kept, ${before.dropped.length} dropped; the times of its last tries stand, so no source is called inside its gap` : `job: the last publication is in hand: ${before.kept.length} files already here, ${before.fetched.length} fetched, ${before.dropped.length} dropped`)
+console.log(before.first ? 'job: nothing is published yet: the first run' : before.unpublished ? `job: nothing is public, and this folder holds the last run's own files (made ${before.made}): ${before.kept.length} files kept, ${before.dropped.length} dropped; the times of its last tries stand, so no source is called inside its gap` : before.ahead ? `job: this folder holds a run later than what is public (made ${before.ahead.made}; public ${before.ahead.publicMade}): its deploy never went public, so its tries and files stand: ${before.kept.length} files kept, ${before.fetched.length} fetched, ${before.dropped.length} dropped` : `job: the last publication is in hand: ${before.kept.length} files already here, ${before.fetched.length} fetched, ${before.dropped.length} dropped`)
 
 // Pages sends .csv and .json compressed (measured on another site). If this site's answer carries no
 // content-encoding, compressed copies are written beside the two large files (DATA.md, The published files).

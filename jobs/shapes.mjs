@@ -1,7 +1,7 @@
 // The job's own conversions: what a source sends, turned into the published shapes
 // (kit/spec/DATA.md, The published files). Pure: text in, objects out; no file, no call, no clock.
 import { familyOf, isGeoBand, isMet } from '../src/data/families.js'
-import { ELEMENTS_HEADER, NUMBER_FIELDS, epochOf, j2000ToTeme, parseElements, sameElements, toSatrec } from '../src/data/orbit.js'
+import { ELEMENTS_HEADER, NUMBER_FIELDS, epochOf, foldedInto, j2000ToTeme, parseElements, toSatrec } from '../src/data/orbit.js'
 
 const NUMBER_AT = ELEMENTS_HEADER.split(',').indexOf('NORAD_CAT_ID')
 
@@ -103,8 +103,8 @@ export function makeCatalog({ elements, active, satcat, orgs, gps, made }) {
   return { catalog: { made, owners: sorted, rows }, counts }
 }
 
-/** The rows folded into a station: those that share its epoch and elements (within `fold`, the settings' `data.fold`), the station's own row among them. */
-export const foldedInto = (elements, station, fold) => elements.filter((row) => sameElements(row, station, fold))
+// The rows folded into a station, and the list of them a publication carries: the orbit math's own, shared with the app.
+export { foldedInto, foldList } from '../src/data/orbit.js'
 
 /**
  * groups.json without a fetched list: every list is derived by its rule (DATA.md, What each satellite is, Chips
