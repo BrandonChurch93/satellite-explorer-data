@@ -31,6 +31,16 @@ export function longestWait(minutes) {
   return Math.max(...gaps) * MINUTE
 }
 
+/**
+ * Half the shortest gap between two slots, in ms. A task whose rule is "every N hours" is tried a few seconds into
+ * its slot, never at the same second twice, so it is due once its gap less this has gone by: the slot N hours on,
+ * never the one before it and never the one after.
+ */
+export function halfSlot(minutes) {
+  const gaps = minutes.map((minute, at) => (minutes[(at + 1) % minutes.length] - minute + 60 - 1) % 60 + 1)
+  return (Math.min(...gaps) * MINUTE) / 2
+}
+
 /** The runs of a list that are younger than run `number` and have not ended: one of them keeps the chain. */
 export const youngerRuns = (runs, number) => runs.filter((run) => run.number > number && run.status !== 'completed')
 

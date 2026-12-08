@@ -12,6 +12,7 @@ import { listLines } from '../src/data/families.js'
 import { ELEMENTS_HEADER } from '../src/data/orbit.js'
 import { tmpdir } from 'node:os'
 import { bandOf, boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
+import { halfSlot, slotMinutes } from './next.mjs'
 import { numberOf } from './settings.mjs'
 import { datedName, momentsIn } from '../src/data/pictures.js'
 import { checkElements, foldedInto, makeCatalog, makeGroups, makeIssPath, newestEpoch, parseGcat } from './shapes.mjs'
@@ -108,6 +109,10 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
   const entry = (name) => index.files[name]
   const due = (name, gapMs) => !entry(name)?.tried || nowMs - Date.parse(entry(name).tried) >= gapMs
   const nextTry = (name, gapMs) => new Date(Date.parse(entry(name).tried) + gapMs).toISOString()
+  // A rule of "every N hours" or "every N days" is a beat of the schedule's slots: its gap less half a slot, so
+  // the seconds a run begins into its slot never push a task one slot on. The elements task's gap is its source's
+  // own floor and is given whole.
+  const beat = (gapMs) => gapMs - halfSlot(slotMinutes(data.job.cron))
   const put = (name, bytes, { sourceTime = null, status = 200 } = {}) => {
     mkdirSync(dirname(at(name)), { recursive: true })
     writeFileSync(at(name), bytes)
@@ -192,7 +197,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
 
     async catalog(report) {
       const name = 'catalog.json'
-      const gap = data.gcat.everyHours * HOUR
+      const gap = beat(data.gcat.everyHours * HOUR)
       if (!due(name, gap)) return report.skip(`not due until ${nextTry(name, gap)}`)
       const elements = elementsInHand()
       if (!elements) { waitFor(name, 'waits: no elements in hand to join the facts to; no source called'); return report.skip('waits: no elements in hand to join the facts to; no source called') }
@@ -205,7 +210,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       if (fault) { refuse(name, 200, fault); return report.refuse(fault) }
 
       // The big files, once every satcatEveryDays days: cut to the craft in hand and kept as the job's state.
-      const bigGap = data.gcat.satcatEveryDays * DAY
+      const bigGap = beat(data.gcat.satcatEveryDays * DAY)
       if (due(SATCAT_STATE, bigGap) || !have(SATCAT_STATE) || !have(ORGS_STATE)) {
         const wanted = new Set(elements.map((row) => row.NORAD_CAT_ID))
         const kept = []
@@ -247,7 +252,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
 
     async groups(report) {
       const name = 'groups.json'
-      const gap = data.celestrak.groupsEveryDays * DAY
+      const gap = beat(data.celestrak.groupsEveryDays * DAY)
       if (!due(name, gap)) return report.skip(`not due until ${nextTry(name, gap)}`)
       const elements = elementsInHand()
       if (!elements) { waitFor(name, 'waits: no elements in hand to check the lists against; no source called'); return report.skip('waits: no elements in hand to check the lists against; no source called') }
@@ -278,7 +283,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
 
     async 'iss-path'(report) {
       const name = 'iss-path.json'
-      const gap = data.issPath.everyHours * HOUR
+      const gap = beat(data.issPath.everyHours * HOUR)
       if (!due(name, gap)) return report.skip(`not due until ${nextTry(name, gap)}`)
       const answer = await call(data.issPath.url, report)
       if (answer.status !== 200) { refuse(name, answer.status, whyNot(answer)); return report.refuse(whyNot(answer)) }
@@ -294,7 +299,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
 
     async onboard(report) {
       const name = 'onboard.json'
-      const gap = data.onboard.everyHours * HOUR
+      const gap = beat(data.onboard.everyHours * HOUR)
       if (!due(name, gap)) return report.skip(`not due until ${nextTry(name, gap)}`)
       const last = have(name) ? JSON.parse(read(name).toString('utf8')) : { fetched: null, stations: {} }
       const elements = elementsInHand()

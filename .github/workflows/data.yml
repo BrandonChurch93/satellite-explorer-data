@@ -27,7 +27,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -48,7 +48,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      # The deploy is tried once more, a minute on, when the first try fails: a bundle uploaded a second before
+      # is at times not yet in the list the deploy reads ("Found 0 artifact(s)"). A second failure fails the job,
+      # the last publication stays, and the last job goes on to the next slot.
       - id: deploy
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: again
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5
       - run: node jobs/keepalive.mjs
 
