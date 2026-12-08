@@ -1,0 +1,14 @@
+# A test, to be removed once it has answered: does any schedule fire in this repo?
+# The data workflow's own schedule has not fired since the repo was made (Dec 7, 2026).
+name: schedule probe
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: date -u
