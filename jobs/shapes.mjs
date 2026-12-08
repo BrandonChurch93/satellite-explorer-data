@@ -1,6 +1,6 @@
 // The job's own conversions: what a source sends, turned into the published shapes
 // (kit/spec/DATA.md, The published files). Pure: text in, objects out; no file, no call, no clock.
-import { familyOf, isGeoBand } from '../src/data/families.js'
+import { familyOf, isGeoBand, isMet } from '../src/data/families.js'
 import { ELEMENTS_HEADER, NUMBER_FIELDS, epochOf, j2000ToTeme, parseElements, sameElements, toSatrec } from '../src/data/orbit.js'
 
 const NUMBER_AT = ELEMENTS_HEADER.split(',').indexOf('NORAD_CAT_ID')
@@ -123,7 +123,7 @@ export function makeGroups({ elements, catalog, stations, lists = {}, made }) {
     made,
     stations: pick('stations', (row) => stations.includes(row.NORAD_CAT_ID)),
     gps: pick('gps', (row) => family.get(row.NORAD_CAT_ID) === 'gps'),
-    weather: pick('weather', (row) => (category.get(row.NORAD_CAT_ID) ?? '').split('/')[0] === 'MET'),
+    weather: pick('weather', (row) => isMet(category.get(row.NORAD_CAT_ID))),
     geo: pick('geo', (row) => isGeoBand(row.MEAN_MOTION)),
     visual: pick('visual', null),
     derived,

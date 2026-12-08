@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { listLines } from '../src/data/families.js'
 import { ELEMENTS_HEADER } from '../src/data/orbit.js'
 import { tmpdir } from 'node:os'
 import { bandOf, boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
@@ -264,11 +265,15 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         // 'gps-ops' is published as gps.
         lists[group.split('-')[0]] = rows.map((line) => Number(line.split(',')[column])).filter((number) => Number.isInteger(number) && number > 0)
       }
-      const made = makeGroups({ elements, catalog: catalogInHand(), stations, lists, made: nowIso })
+      const catalog = catalogInHand()
+      const made = makeGroups({ elements, catalog, stations, lists, made: nowIso })
       put(name, json(made), { sourceTime: entry('elements.csv')?.sourceTime ?? null, status })
       index.files[name].why = why
       report.wrote.push(name)
       report.lines.push(`stations ${made.stations.length}, gps ${made.gps.length}, weather ${made.weather.length}, geo ${made.geo.length}, visual ${made.visual.length}; derived: ${made.derived.join(', ') || 'none'}`)
+      // A fetched list far from its derived rule is said, so a short list is seen (families.js, listLines).
+      const category = new Map(catalog.rows.map((row) => [row[0], row[5]]))
+      for (const line of listLines(made, elements, catalog.rows.length > 0 ? (number) => category.get(number) : null)) report.lines.push(line)
     },
 
     async 'iss-path'(report) {

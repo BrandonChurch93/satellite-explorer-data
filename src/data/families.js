@@ -32,3 +32,38 @@ export function familyOf(row, bus, gps) {
 
 /** The first part of a Category, its doubt mark dropped: "COM/MET-RO" and "COM?" both give "COM". */
 export const kindCode = (category) => (category ? category.split('/')[0].replace(/[?*]/g, '') : null)
+
+/** A weather satellite by the catalog's Category: the part before any "/" is exactly MET (DATA.md, Chips and Layers). */
+export const isMet = (category) => (category ?? '').split('/')[0] === 'MET'
+
+/**
+ * How far a fetched list and its derived rule may differ before a line says so, as a share of the smaller of the
+ * two counts (lead's ruling, Dec 7, 2026: "by more than a fifth"). The settings hold no key for it.
+ */
+export const LIST_DIFFERS = 0.2
+
+/**
+ * One line for each fetched list of groups.json whose count differs from its derived rule's by more than
+ * LIST_DIFFERS, with both counts: a short list is then seen and not taken for a cause. No screen shows it.
+ * The lists compared are the ones the kit gives a derived rule and a count is read from: gps (the name holds
+ * NAVSTAR), weather (Category MET) and geo (the one-lap-a-day band). A list that is itself derived is not compared.
+ * groups: groups.json or null; rows: the orbit file's rows; categoryOf: a catalog number to the catalog's
+ * Category, or null where no catalog is in hand (weather is then not compared).
+ */
+export function listLines(groups, rows, categoryOf) {
+  if (!groups || !Array.isArray(groups.derived)) return []
+  const inFile = new Set(rows.map((row) => row.NORAD_CAT_ID))
+  const rules = {
+    gps: (row) => isNavstar(row.OBJECT_NAME),
+    weather: categoryOf ? (row) => isMet(categoryOf(row.NORAD_CAT_ID)) : null,
+    geo: (row) => isGeoBand(row.MEAN_MOTION),
+  }
+  const lines = []
+  for (const [name, rule] of Object.entries(rules)) {
+    if (rule === null || !Array.isArray(groups[name]) || groups.derived.includes(name)) continue
+    const listed = groups[name].filter((number) => inFile.has(number)).length
+    const derived = rows.filter(rule).length
+    if (Math.abs(listed - derived) > LIST_DIFFERS * Math.min(listed, derived)) lines.push(`the ${name} list holds ${listed} of the orbit file's satellites and its derived rule gives ${derived}: they differ by more than ${LIST_DIFFERS * 100} in 100 of the smaller count`)
+  }
+  return lines
+}

@@ -30,7 +30,8 @@
       "credit": "Orbit data: CelesTrak (celestrak.org)",
       "fallback": "The last good file stays with its age shown; after three counted 403 answers in a row the elements task alone moves to the Vercel Cron function",
       "sameDownloadSeconds": 120,
-      "blockedAfter": 3
+      "blockedAfter": 3,
+      "listDifferShare": 0.2
     },
     "elements": {
       "copyEveryHours": 12
@@ -172,7 +173,13 @@
       "shadowOffset": 0.00075,
       "shadowStrength": 0.6,
       "crossfadeSeconds": 60,
-      "crossfadeStillUpdates": 4
+      "crossfadeStillUpdates": 4,
+      "crossfadeCurve": 1.7,
+      "light": [
+        1.8,
+        1.8,
+        1.8
+      ]
     }
   }
 }
