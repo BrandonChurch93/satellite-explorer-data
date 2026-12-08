@@ -171,7 +171,8 @@
       "noiseAmount": 0.5,
       "shadowOffset": 0.00075,
       "shadowStrength": 0.6,
-      "crossfadeSeconds": 60
+      "crossfadeSeconds": 60,
+      "crossfadeStillUpdates": 4
     }
   }
 }
