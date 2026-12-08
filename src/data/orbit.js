@@ -48,9 +48,61 @@ export const toSatrec = (row) => json2satrec(row)
 /** The time of a row's elements, as a Date (EPOCH is UTC with no Z). */
 export const epochOf = (row) => new Date(row.EPOCH.endsWith('Z') ? row.EPOCH : `${row.EPOCH}Z`)
 
-/** True when two rows share epoch and elements, text against text. */
+/**
+ * How near two rows' elements are when they are the same elements: nearer than one unit of the last digit a
+ * two-line set holds (laps a day to 8 places, eccentricity to 7, each angle to 4 of a degree). The source prints
+ * one row of a docked group at those digits and the others longer, so a rounded and a cut number both pass.
+ */
+export const FOLD_WITHIN = { MEAN_MOTION: 1e-8, ECCENTRICITY: 1e-7, INCLINATION: 1e-4, RA_OF_ASC_NODE: 1e-4, ARG_OF_PERICENTER: 1e-4, MEAN_ANOMALY: 1e-4 }
+const TURN_DEGREES = 360
+const ROUND_ANGLES = ['RA_OF_ASC_NODE', 'ARG_OF_PERICENTER', 'MEAN_ANOMALY']
+
+/**
+ * True when two rows share epoch and elements (DATA.md, What each satellite is): the epoch text against text,
+ * each element within `FOLD_WITHIN`, an angle that runs round the circle measured the short way.
+ */
 export function sameElements(a, b) {
-  return FOLD_FIELDS.every((field) => (field === 'EPOCH' ? a.EPOCH === b.EPOCH : a[field] === b[field]))
+  if (a.EPOCH !== b.EPOCH) return false
+  for (const field of FOLD_FIELDS) {
+    if (field === 'EPOCH') continue
+    let apart = Math.abs(a[field] - b[field])
+    if (ROUND_ANGLES.includes(field) && apart > TURN_DEGREES / 2) apart = TURN_DEGREES - apart
+    if (!(apart < FOLD_WITHIN[field])) return false
+  }
+  return true
+}
+
+/**
+ * The rows gathered by `sameElements`: for each row, the place in `rows` of the first row of its group. The one
+ * gathering behind the fold into a station and the one point of any other rows with the same elements and epoch.
+ */
+export function sameElementGroups(rows) {
+  const first = new Int32Array(rows.length)
+  const byEpoch = new Map()
+  rows.forEach((row, at) => {
+    first[at] = at
+    const list = byEpoch.get(row.EPOCH)
+    if (list) list.push(at)
+    else byEpoch.set(row.EPOCH, [at])
+  })
+  const head = (at) => {
+    while (first[at] !== at) at = first[at]
+    return at
+  }
+  // Inside one epoch the rows stand by laps a day, so a row is held only against the few as near as the rule lets.
+  for (const list of byEpoch.values()) {
+    if (list.length < 2) continue
+    list.sort((a, b) => rows[a].MEAN_MOTION - rows[b].MEAN_MOTION || a - b)
+    for (let i = 1; i < list.length; i += 1) {
+      for (let j = i - 1; j >= 0 && rows[list[i]].MEAN_MOTION - rows[list[j]].MEAN_MOTION < FOLD_WITHIN.MEAN_MOTION; j -= 1) {
+        const a = head(list[i])
+        const b = head(list[j])
+        if (a !== b && sameElements(rows[list[i]], rows[list[j]])) first[Math.max(a, b)] = Math.min(a, b)
+      }
+    }
+  }
+  for (let at = 0; at < first.length; at += 1) first[at] = head(at)
+  return first
 }
 
 const length = (v) => Math.hypot(v.x, v.y, v.z)
