@@ -273,7 +273,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       report.lines.push(`stations ${made.stations.length}, gps ${made.gps.length}, weather ${made.weather.length}, geo ${made.geo.length}, visual ${made.visual.length}; derived: ${made.derived.join(', ') || 'none'}`)
       // A fetched list far from its derived rule is said, so a short list is seen (families.js, listLines).
       const category = new Map(catalog.rows.map((row) => [row[0], row[5]]))
-      for (const line of listLines(made, elements, catalog.rows.length > 0 ? (number) => category.get(number) : null)) report.lines.push(line)
+      for (const line of listLines(made, elements, catalog.rows.length > 0 ? (number) => category.get(number) : null, numberOf(data, 'celestrak.listDifferShare'))) report.lines.push(line)
     },
 
     async 'iss-path'(report) {

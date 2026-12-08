@@ -37,20 +37,17 @@ export const kindCode = (category) => (category ? category.split('/')[0].replace
 export const isMet = (category) => (category ?? '').split('/')[0] === 'MET'
 
 /**
- * How far a fetched list and its derived rule may differ before a line says so, as a share of the smaller of the
- * two counts (lead's ruling, Dec 7, 2026: "by more than a fifth"). The settings hold no key for it.
- */
-export const LIST_DIFFERS = 0.2
-
-/**
- * One line for each fetched list of groups.json whose count differs from its derived rule's by more than
- * LIST_DIFFERS, with both counts: a short list is then seen and not taken for a cause. No screen shows it.
+ * One line for each fetched list of groups.json whose count differs from its derived rule's by more than `share`
+ * (`data.celestrak.listDifferShare`), with both counts: a short list is then seen and not taken for a cause.
+ * No screen shows it. The rule, in one line: a list and its rule differ when the difference of the two counts is
+ * more than `share` of the smaller count (32 against 40 differ by 8, more than a fifth of 32; lead's ruling,
+ * Dec 7, 2026).
  * The lists compared are the ones the kit gives a derived rule and a count is read from: gps (the name holds
  * NAVSTAR), weather (Category MET) and geo (the one-lap-a-day band). A list that is itself derived is not compared.
  * groups: groups.json or null; rows: the orbit file's rows; categoryOf: a catalog number to the catalog's
  * Category, or null where no catalog is in hand (weather is then not compared).
  */
-export function listLines(groups, rows, categoryOf) {
+export function listLines(groups, rows, categoryOf, share) {
   if (!groups || !Array.isArray(groups.derived)) return []
   const inFile = new Set(rows.map((row) => row.NORAD_CAT_ID))
   const rules = {
@@ -63,7 +60,7 @@ export function listLines(groups, rows, categoryOf) {
     if (rule === null || !Array.isArray(groups[name]) || groups.derived.includes(name)) continue
     const listed = groups[name].filter((number) => inFile.has(number)).length
     const derived = rows.filter(rule).length
-    if (Math.abs(listed - derived) > LIST_DIFFERS * Math.min(listed, derived)) lines.push(`the ${name} list holds ${listed} of the orbit file's satellites and its derived rule gives ${derived}: they differ by more than ${LIST_DIFFERS * 100} in 100 of the smaller count`)
+    if (Math.abs(listed - derived) > share * Math.min(listed, derived)) lines.push(`the ${name} list holds ${listed} of the orbit file's satellites and its derived rule gives ${derived}: they differ by more than ${share * 100} in 100 of the smaller count`)
   }
   return lines
 }
