@@ -131,7 +131,10 @@
       "fallback": "The near Earth is drawn on the far Earth's shipped height; From the Ground draws a level line and drops the terrain name"
     },
     "sky": {
-      "halpha": true
+      "halpha": true,
+      "credit": "NASA/Goddard Space Flight Center Scientific Visualization Studio. Gaia DR2: ESA/Gaia/DPAC.",
+      "halphaCredit": "H-alpha map: Finkbeiner (2003), from WHAM, VTSS and SHASSA, via NASA LAMBDA",
+      "starsCredit": "Star data: HYG database v4.4, David Nash (astronexus), CC BY-SA 4.0"
     },
     "swarm": {
       "stepSeconds": 1
@@ -152,6 +155,11 @@
       "elementsHours": 6,
       "cloudsHours": 3,
       "goesMinutes": 90
+    },
+    "fold": {
+      "meanMotion": 1e-8,
+      "eccentricity": 1e-7,
+      "angleDeg": 0.0001
     },
     "moon": {
       "credit": "The Moon: NASA's Scientific Visualization Studio"
@@ -179,6 +187,19 @@
         1.8,
         1.8,
         1.8
+      ],
+      "wrap": 1,
+      "wrapSun": [
+        0.36,
+        0.5
+      ],
+      "duskGain": 3,
+      "duskAir": 1.7,
+      "duskTilt": 8,
+      "duskTapPx": 4,
+      "duskSun": [
+        0.22,
+        0.36
       ]
     }
   }

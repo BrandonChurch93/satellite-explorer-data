@@ -103,8 +103,8 @@ export function makeCatalog({ elements, active, satcat, orgs, gps, made }) {
   return { catalog: { made, owners: sorted, rows }, counts }
 }
 
-/** The rows folded into a station: those that share its epoch and elements, the station's own row among them. */
-export const foldedInto = (elements, station) => elements.filter((row) => sameElements(row, station))
+/** The rows folded into a station: those that share its epoch and elements (within `fold`, the settings' `data.fold`), the station's own row among them. */
+export const foldedInto = (elements, station, fold) => elements.filter((row) => sameElements(row, station, fold))
 
 /**
  * groups.json without a fetched list: every list is derived by its rule (DATA.md, What each satellite is, Chips
@@ -155,12 +155,12 @@ export function makeIssPath(text, minStates) {
 }
 
 /** onboard.json with no answer from its source: no people, no ships, the ships counted from the element rows. */
-export function makeOnboard({ elements, stations, modules }) {
+export function makeOnboard({ elements, stations, modules, fold }) {
   const out = { fetched: null, stations: {} }
   for (const number of stations) {
     const station = elements.find((row) => row.NORAD_CAT_ID === number)
     const prefixes = modules[String(number)] ?? []
-    const ships = station ? foldedInto(elements, station).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))) : null
+    const ships = station ? foldedInto(elements, station, fold).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))) : null
     out.stations[String(number)] = { fetched: null, people: null, ships: null, shipsByElements: ships ? ships.length : null }
   }
   return out

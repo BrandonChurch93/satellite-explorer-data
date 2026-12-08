@@ -305,7 +305,7 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       for (const [number, id] of Object.entries(data.onboard.stations)) {
         const station = elements?.find((row) => row.NORAD_CAT_ID === Number(number))
         const prefixes = data.onboard.modules[number] ?? []
-        const byElements = station ? foldedInto(elements, station).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))).length : null
+        const byElements = station ? foldedInto(elements, station, data.fold).filter((row) => !prefixes.some((prefix) => row.OBJECT_NAME.startsWith(prefix))).length : null
         const kept = last.stations?.[number] ?? { fetched: null, people: null, ships: null }
         out.stations[number] = { fetched: kept.fetched ?? null, people: kept.people ?? null, ships: kept.ships ?? null, shipsByElements: byElements }
         if (calls >= data.onboard.maxCalls) { faults.push(`${number}: not asked, ${data.onboard.maxCalls} calls a run`); continue }
