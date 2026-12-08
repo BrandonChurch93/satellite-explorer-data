@@ -32,5 +32,20 @@ are the job's own working files; the app does not read them.
 
 ## How it runs
 
-`.github/workflows/data.yml` starts `node jobs/run.mjs --out site` on a schedule and deploys `site/` as a Pages
-bundle. The settings are in `config/showcase.json`: the part of the app's own settings that the job reads (`slug`, `repo.dataRepo`, `data` and `world.clouds`), copied from the app's repo.
+`.github/workflows/data.yml` starts `node jobs/run.mjs --out site` and deploys `site/` as a Pages bundle, three
+times an hour, at the minutes of `data.job.cron` in the settings.
+
+The workflow keeps itself going. After the publication its last job waits for the next of those minutes and
+starts the workflow again (`node jobs/next.mjs`); the schedule line in the workflow is a second start and is not
+relied on.
+
+- How the chain is started: by any run. One run by hand is enough (Actions, data, Run workflow, or
+  `gh workflow run data.yml`).
+- How to tell it is alive: every run rewrites `index.json`, so `made` in
+  `index.json` at the data host is never much older than the widest gap between two of those minutes. Older than
+  that, the chain has stopped.
+- What restarts it: one run by hand. Runs never pile up: of two runs waiting for the same minute only the
+  younger starts the next.
+- What stops it: disable the workflow, then cancel the run that is waiting.
+
+The settings are in `config/showcase.json`: the part of the app's own settings that the job reads (`slug`, `repo.dataRepo`, `data` and `world.clouds`), copied from the app's repo.
