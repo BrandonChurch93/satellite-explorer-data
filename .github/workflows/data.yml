@@ -64,9 +64,11 @@ jobs:
   # The chain. It does nothing but wait for the next slot and then start this workflow on the default branch,
   # and only the youngest run does: a run that finds a younger one queued or in progress starts nothing.
   # The time limit is a little over the longest wait, the widest gap between two slots.
+  # It runs after a publish job that failed as after one that passed, and not after a cancel: cancelling the run
+  # that is waiting stops the chain.
   next:
     needs: publish
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
