@@ -53,6 +53,8 @@ export const DESERT_BOX = [[21, 25], [11, 15]]
 export const TROPICS_BOX = [[3, 7], [-180, 180]]
 // The tasks in the order they run.
 export const TASKS = ['elements', 'catalog', 'groups', 'iss-path', 'onboard', 'goes', 'clouds']
+// The published file each of these tasks is due by: its entry in index.json holds the task's last try.
+const FILE_OF = { elements: 'elements.csv', catalog: 'catalog.json', groups: 'groups.json', 'iss-path': 'iss-path.json', onboard: 'onboard.json' }
 export const NOT_BUILT = []
 
 const MINUTE = 60000
@@ -136,8 +138,11 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
     const last = entry(name) ?? { bytes: null, sha256: null, fetched: null, tried: null, sourceTime: null, status: null }
     index.files[name] = { ...last, why }
   }
+  // The status of the last answer a source gave each task in this run: a task with one has tried its source.
+  const answered = new Map()
   const call = async (url, report, method = 'GET') => {
     const answer = await fetcher(url, { 'User-Agent': caller, 'Accept-Encoding': 'gzip, br' }, method)
+    if (!answer.kept) answered.set(report.task, answer.status)
     // Every answer of CelesTrak's own host is one of the day's statuses (days.mjs); a copy kept on this machine is no try.
     if (!answer.kept && new URL(url).host === celestrakHost) celestrakTries.push(answer)
     const line = answer.kept ? `the copy kept on this machine, ${answer.bytes.length.toLocaleString('en-US')} bytes, no source called` : answer.status === 0 ? `no answer (${answer.error ?? 'unknown'})` : `HTTP ${answer.status}, ${answer.bytes.length.toLocaleString('en-US')} bytes`
@@ -316,7 +321,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       const satcat = have(SATCAT_STATE) ? parseGcat(read(SATCAT_STATE).toString('utf8')) : none
       const orgs = have(ORGS_STATE) ? parseGcat(read(ORGS_STATE).toString('utf8')) : none
       const groups = have('groups.json') ? JSON.parse(read('groups.json').toString('utf8')) : null
-      const gps = groups && !groups.derived.includes('gps') ? groups.gps : null
+      // The gps list as familyOf asks it (src/data/families.js): a Set of catalog numbers, or null for the name rule.
+      const gps = groups && !groups.derived.includes('gps') ? new Set(groups.gps) : null
       const { catalog, counts } = makeCatalog({ elements, active, satcat, orgs, gps, made: nowIso })
       put(name, json(catalog), { sourceTime: active.updated })
       report.wrote.push(name)
@@ -587,6 +593,10 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
     try { await tasks[task](report) } catch (error) {
       // A task that breaks publishes nothing of its own and does not stop the others.
       report.refused = `the task broke: ${error.message}`
+      // A task that broke after a source answered it has tried that source: the try is written like any refusal's,
+      // so the task waits its gap and the source is not asked again by every run until the task is mended.
+      const name = FILE_OF[task]
+      if (name && answered.has(task) && entry(name)?.tried !== nowIso) refuse(name, answered.get(task), report.refused)
     }
     delete report.skip
     delete report.refuse
