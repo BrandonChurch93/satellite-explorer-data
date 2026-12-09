@@ -452,19 +452,30 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
         let found = []
         let status = null
         let why = null
+        // How the walk by HEAD ended, in words: its last answer is no failure where it is the next picture's.
+        let end = null
         if (newest === undefined || !state.listed || nowMs - Date.parse(state.listed) >= numberOf(data, 'itsView.listEveryMinutes') * MINUTE) {
           const answer = await call(address(''), report)
           status = answer.status
           if (answer.status === 200) { found = momentsIn(answer.bytes.toString('latin1'), folder, size); state.listed = nowIso } else why = `the folder's list: ${whyNot(answer)}`
           if (answer.status === 200 && found.length === 0) why = `the folder's list names no picture of ${size}`
         } else {
-          for (let step = 1; step <= numberOf(data, 'itsView.maxHeads'); step += 1) {
+          const steps = numberOf(data, 'itsView.maxHeads')
+          for (let step = 1; step <= steps; step += 1) {
             const moment = newest + step * numberOf(data, 'itsView.stepMinutes') * MINUTE
-            if (moment > nowMs) break
+            const stamp = stampOf(new Date(moment))
+            if (moment > nowMs) {
+              if (status !== null) end = `the walk's end: ${stamp} lies after this run's moment`
+              break
+            }
             const answer = await call(address(datedName(moment, folder, size)), report, 'HEAD')
             status = answer.status
-            if (answer.status !== 200) break
+            if (answer.status !== 200) {
+              end = answer.status === 404 ? `the walk's end: ${stamp} is not published yet (HTTP 404)` : `the walk stopped at ${stamp}: ${whyNot(answer)}`
+              break
+            }
             found.push(moment)
+            if (step === steps) end = `the walk took every step one run may, to ${stamp}`
           }
         }
         const all = [...new Set([...had, ...found])].sort((a, b) => a - b)
@@ -478,7 +489,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
           index.goes[side] = kept.map((moment) => stampOf(new Date(moment)))
         }
         if (fresh === 0 && why === null) why = 'no new time stamp; the list stays'
-        index.notes.goes[side] = { listed: state.listed, tried: status === null ? state.tried ?? null : nowIso, status: status ?? state.status ?? null, why: fresh > 0 ? null : why }
+        // A run that asked nothing keeps the note of the last try, its end with it; the folder's list has no walk.
+        index.notes.goes[side] = { listed: state.listed, tried: status === null ? state.tried ?? null : nowIso, status: status ?? state.status ?? null, why: fresh > 0 ? null : why, end: status === null ? state.end ?? null : end }
         report.lines.push(`${side} (${folder}): ${fresh} new time stamp${fresh === 1 ? '' : 's'}; ${index.goes[side].length} kept, newest ${index.goes[side].at(-1) ?? 'none'}${fresh > 0 ? '' : `; ${why}`}`)
       }
       if (!anyNew) report.refuse('no new time stamp from either satellite; the lists stay')
