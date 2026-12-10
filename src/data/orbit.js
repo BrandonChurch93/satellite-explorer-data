@@ -1,7 +1,8 @@
 // Orbit math, shared by the page's worker and by the helpers (kit/spec/DATA.md, Orbit math in the browser;
 // Sunlight and shadow). Plain JavaScript with its types beside it, so a .mjs helper calls it with no loader.
 // Nothing here reads a clock: every function takes the moment it is asked about.
-import { degreesLat, degreesLong, eciToEcf, eciToEcfVelocity, eciToGeodetic, gstime, jday, json2satrec, propagate, shadowFraction, sunPos } from 'satellite.js'
+import { degreesLat, degreesLong, eciToEcf, eciToEcfVelocity, eciToGeodetic, gstime, jday, json2satrec, propagate, sunPos } from 'satellite.js'
+import settings from '../../config/showcase.json' with { type: 'json' }
 
 /** The header row of the elements file, as the source writes it (DATA.md, source 1). */
 export const ELEMENTS_HEADER = 'OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT'
@@ -17,6 +18,9 @@ export const KM_PER_MILE = 1.609344
 export const KM_PER_AU = 149597870.7
 
 const DEG = Math.PI / 180
+const METERS_PER_KM = 1000
+// The sine of an angle from the line through the Sun and the Earth's middle under which a place counts as on it.
+const STRAIGHT_BEHIND = 1e-6
 const ARCSEC = DEG / 3600
 const MS_PER_DAY = 86400000
 
@@ -179,12 +183,91 @@ export function sunAt(date) {
   return { rsun, direction, latitude: Math.asin(direction.z) / DEG, longitude: Math.atan2(direction.y, direction.x) / DEG }
 }
 
+// One number of config/showcase.json by its path. Read when it is first asked for and not when this file loads:
+// the scheduled job loads this file beside a config that holds its own keys alone, and asks for none of these.
+function setting(path) {
+  let at = settings
+  for (const name of path.split('.')) at = at === null || typeof at !== 'object' ? undefined : at[name]
+  if (typeof at !== 'number' || !Number.isFinite(at)) throw new Error(`config/showcase.json: ${path} is not a number`)
+  return at
+}
+
+let drawn = null
+/**
+ * The body the Earth's shadow is reckoned against, and the Sun's disc: the Earth as the app draws it
+ * (world.scale.earthEquatorRadiusM, world.scale.earthInverseFlattening) and the disc as wide as it draws it
+ * (world.sun.widthDeg). { equatorKm, flattening, sunWidthDeg }.
+ */
+export function drawnBody() {
+  if (drawn === null) drawn = { equatorKm: setting('world.scale.earthEquatorRadiusM') / METERS_PER_KM, flattening: 1 / setting('world.scale.earthInverseFlattening'), sunWidthDeg: setting('world.sun.widthDeg') }
+  return drawn
+}
+
+/**
+ * How much of the Sun's disc the Earth hides at a place: 0 in full sunlight, 1 in the Earth's full shadow, a
+ * value between in the half shadow, and 0.5 the crossing (kit/spec/DATA.md, Sunlight and shadow). The one test:
+ * every point's colour, count, band, pass line, word and light reads it, through describeState or the swarm.
+ * By Brandon's yes of Dec 9, 2026 (through Partner) the Earth is the flattened body the app draws and the disc
+ * is as wide as the app draws it; before, the library's shadowFraction, a ball and the day's own disc.
+ * `rsun`: the Sun from the Earth's middle (sunAt), any length; `position`: the place, km; both in a frame whose
+ * z is the Earth's axis (TEME or Earth-fixed alike). The Sun's direction is the one vector that lights the
+ * whole world: it is not taken again from the place.
+ * The way: both are stretched along the axis until the body is a ball of its equator's radius. A stretch keeps
+ * straight lines straight, so what the body hides stays hidden, and the ball's edge is a circle seen from any
+ * place. The round disc is stretched with them into an oval, and its half width toward that edge is taken, so
+ * the first and last light fall where the disc's rim meets the edge; the share between is the two circles'.
+ */
+export function earthShadow(rsun, position, body = drawnBody()) {
+  const stretch = 1 / (1 - body.flattening)
+  const px = position.x, py = position.y, pz = position.z * stretch
+  const sx = rsun.x, sy = rsun.y, sz = rsun.z * stretch
+  const far = Math.hypot(px, py, pz)
+  const sunFar = Math.hypot(sx, sy, sz)
+  // The Sun's direction after the stretch, and how far the place lies from the middle along the way from the Sun.
+  const ux = sx / sunFar, uy = sy / sunFar, uz = sz / sunFar
+  const behind = -(px * ux + py * uy + pz * uz)
+  if (behind <= 0) return 0
+  // Seen from the place: the ball's half width, and the angle from its middle to the Sun's.
+  const earth = Math.asin(Math.min(1, body.equatorKm / far))
+  const apart = Math.acos(Math.min(1, behind / far))
+  const half = (body.sunWidthDeg * DEG) / 2
+  // The oval is nowhere wider than the disc times the stretch: outside that no more is asked.
+  if (apart <= earth - half * stretch) return 1
+  if (apart >= earth + half * stretch) return 0
+  // From the Sun's middle toward the ball's middle, across the line of sight: the way the edge lies.
+  const nx = -px / far - (behind / far) * ux, ny = -py / far - (behind / far) * uy, nz = -pz / far - (behind / far) * uz
+  const across = Math.hypot(nx, ny, nz)
+  // Straight behind the Earth no way is nearer the edge than another, and the sum above holds only rounding.
+  let sun = half
+  if (across > STRAIGHT_BEHIND) {
+    // The disc's half width that way after the stretch: the stretch of that way, less its part along the
+    // Sun's own unstretched direction, over the stretch of the direction itself.
+    const sunLength = Math.hypot(rsun.x, rsun.y, rsun.z)
+    const tx = rsun.x / sunLength, ty = rsun.y / sunLength, tz = rsun.z / sunLength
+    const wx = nx / across, wy = ny / across, wz = (nz / across) * stretch
+    const along = wx * tx + wy * ty + wz * tz
+    sun = (half * Math.hypot(wx - along * tx, wy - along * ty, wz - along * tz)) / (sunFar / sunLength)
+  }
+  if (apart <= earth - sun) return 1
+  if (apart >= earth + sun) return 0
+  // Two circles on a flat sheet laid on the sky at the Sun: the part of the Sun's that the Earth's covers, over
+  // the Sun's whole face. The Earth's edge on the sky bends as a circle of the tangent of its half width does on
+  // the sheet, so that is its circle there, set so that its edge stays as far from the Sun's middle.
+  const round = Math.tan(earth)
+  const off = apart + round - earth
+  // Far past the shadow's tip the Earth is a dot inside the Sun's face: the share is the two faces'.
+  if (off <= sun - round) return (round * round) / (sun * sun)
+  const cut = (a, b) => a * a * Math.acos(Math.max(-1, Math.min(1, (off * off + a * a - b * b) / (2 * off * a))))
+  const lens = cut(sun, round) + cut(round, sun) - 0.5 * Math.sqrt(Math.max(0, (-off + sun + round) * (off + sun - round) * (off - sun + round) * (off + sun + round)))
+  return Math.max(0, Math.min(1, lens / (Math.PI * sun * sun)))
+}
+
 /** What a TEME state is over the turning Earth at a moment: Earth-fixed km, the point under it, height, speed, shadow. */
 export function describeState(position, velocity, date, sun = sunAt(date)) {
   const gmst = gstime(date)
   const ecf = eciToEcf(position, gmst)
   const geodetic = eciToGeodetic(position, gmst)
-  const shadow = shadowFraction(sun.rsun, position)
+  const shadow = earthShadow(sun.rsun, position)
   return {
     teme: position,
     velocity,
