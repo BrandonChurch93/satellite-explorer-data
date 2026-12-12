@@ -7,6 +7,8 @@ export const SINGLE_CRAFT = { 25544: 'iss', 48274: 'tiangong', 20580: 'hubble', 
 
 const GOES_NAMES = ['GOES 16', 'GOES 17', 'GOES 18', 'GOES 19']
 const V2_MINI_BUSES = ['Starlink V2M', 'Starlink V2MO', 'Starlink V2MD']
+/** The catalog's Owner code of Planet Labs. */
+const DOVE_OWNER = 'PLAN'
 
 export const isStarlink = (name) => name.startsWith('STARLINK')
 export const isNavstar = (name) => name.includes('NAVSTAR')
@@ -14,6 +16,14 @@ export const isNavstar = (name) => name.includes('NAVSTAR')
 export const isGeoBand = (meanMotion) => meanMotion >= 0.99 && meanMotion <= 1.01
 /** A Starlink counted as a true V2 Mini. */
 export const isV2Mini = (bus) => V2_MINI_BUSES.includes(bus ?? '')
+/** A 3U CubeSat by the catalog's Bus: the family's own rule, and what a Dove is one of. */
+export const isCubesat3U = (bus) => (bus ?? '').startsWith('Cubesat 3U')
+/**
+ * One of Planet's Doves among the 3U CubeSats (the Gallery tile's "109 of them Planet Doves"): the catalog's
+ * Owner, its codes parted by "/", holds Planet's. MEASURED in the starter files: 109 of the 375 rows whose Bus
+ * starts "Cubesat 3U", every one with the catalog's second name "Dove ..."; Planet's other rows are no 3U.
+ */
+export const isDove = (bus, owner) => isCubesat3U(bus) && (owner ?? '').split('/').includes(DOVE_OWNER)
 
 /**
  * The craft id of a row, or null for a satellite of no family.
@@ -25,7 +35,7 @@ export function familyOf(row, bus, gps) {
   if (GOES_NAMES.includes(row.OBJECT_NAME)) return 'goes_r'
   if (gps ? gps.has(row.NORAD_CAT_ID) : isNavstar(row.OBJECT_NAME)) return 'gps'
   if (isStarlink(row.OBJECT_NAME)) return 'starlink_v2_mini'
-  if ((bus ?? '').startsWith('Cubesat 3U')) return 'cubesat_3u'
+  if (isCubesat3U(bus)) return 'cubesat_3u'
   if (isGeoBand(row.MEAN_MOTION)) return 'geo_comsat'
   return null
 }

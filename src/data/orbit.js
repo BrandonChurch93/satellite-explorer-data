@@ -83,39 +83,93 @@ export function sameElements(a, b, within) {
   return true
 }
 
+const checkedNear = (within) => {
+  if (!(within?.nearMeters > 0)) throw new Error("the fold's nearMeters is not given: it is data.fold.nearMeters of the settings")
+  if (!(Number.isInteger(within?.nearSteps) && within.nearSteps > 0)) throw new Error("the fold's nearSteps is not given: it is data.fold.nearSteps of the settings")
+  return within
+}
+// A row's record for the library, made once a row: null where the library takes no record from it.
+const recordOf = new WeakMap()
+const recordFor = (row) => {
+  let record = recordOf.get(row)
+  if (record === undefined) {
+    try { record = toSatrec(row) } catch { record = null }
+    recordOf.set(row, record)
+  }
+  return record
+}
+/** How far apart two records stand at a moment, metres; not a number where the library cannot place one. */
+const metersApart = (a, b, date) => {
+  const [p, q] = [propagate(a, date)?.position, propagate(b, date)?.position]
+  return p && q ? Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) * METERS_PER_KM : Number.NaN
+}
+
+/**
+ * A row that stands by a station (Lead's ruling, Dec 10, 2026: the fold by place): by SGP4 on the two rows its
+ * place stays nearer than `within.nearMeters` to the station's row's place at every step across one lap of the
+ * station from the later of the two epochs, the lap cut into `within.nearSteps` steps and both its ends held.
+ * Gives the greatest of those distances, metres; null when a step is not that near or the library cannot place a
+ * row there. The first step is the later epoch alone: a row that is not near there is measured no further.
+ */
+export function nearStation(row, station, within) {
+  checkedNear(within)
+  const [own, its] = [recordFor(row), recordFor(station)]
+  if (own === null || its === null) return null
+  const from = Math.max(epochOf(row).getTime(), epochOf(station).getTime())
+  const lapMs = MS_PER_DAY / station.MEAN_MOTION
+  if (!Number.isFinite(from) || !Number.isFinite(lapMs)) return null
+  let greatest = 0
+  for (let step = 0; step <= within.nearSteps; step += 1) {
+    const apart = metersApart(own, its, new Date(from + (lapMs * step) / within.nearSteps))
+    if (!(apart < within.nearMeters)) return null
+    if (apart > greatest) greatest = apart
+  }
+  return greatest
+}
+
 /**
  * One entry of the fold list (the published index.json, `folded`: by a station's catalog number, the rows folded
  * into it): the row's catalog number, then its own EPOCH and elements as they stood when it folded, in the order
- * of FOLD_FIELDS.
+ * of FOLD_FIELDS. A row folded by place (`nearStation`) has one item more, last: `meters`, its greatest distance
+ * from the station's row over the lap when it folded, in whole metres. A row that equals the station's has none.
  */
-export const foldEntry = (row) => [row.NORAD_CAT_ID, ...FOLD_FIELDS.map((field) => row[field])]
+export const foldEntry = (row, meters = null) => [row.NORAD_CAT_ID, ...FOLD_FIELDS.map((field) => row[field]), ...(meters === null ? [] : [Math.round(meters)])]
 
 /** True where a row in hand is the very row an entry of the fold list names: the same EPOCH and elements to the digit. */
 export const isFoldEntry = (row, entry) => Array.isArray(entry) && entry[0] === row.NORAD_CAT_ID && FOLD_FIELDS.every((field, at) => entry[at + 1] === row[field])
 
 /**
- * The rows folded into a station (Planner's ruling, Dec 8, 2026): those that share its epoch and elements
- * (`sameElements`), the station's own row among them, and those the last publication's list names under it
- * (`listed`) while each one's own row is unchanged. A ship whose row lags an update behind its station's stays
- * folded so; it leaves when its own row changes and does not equal the station's.
+ * The rows folded into a station (Planner's ruling, Dec 8, 2026; Lead's ruling, Dec 10, 2026): those that share
+ * its epoch and elements (`sameElements`), the station's own row among them; those the last publication's list
+ * names under it (`listed`) while each one's own row is unchanged; and those that stand by it (`nearStation`), a
+ * docked ship the source gives a row of its own. A ship whose row lags an update behind its station's stays folded
+ * by the list; it leaves when its own row changes and neither equals the station's nor stands by it.
  */
-export const foldedInto = (rows, station, within, listed = null) => rows.filter((row) => sameElements(row, station, within) || (Array.isArray(listed) && listed.some((entry) => isFoldEntry(row, entry))))
+export function foldedInto(rows, station, within, listed = null) {
+  checkedNear(within)
+  return rows.filter((row) => sameElements(row, station, within) || (Array.isArray(listed) && listed.some((entry) => isFoldEntry(row, entry))) || nearStation(row, station, within) !== null)
+}
 
 /**
  * The fold list of the rows in hand: by station, an entry (`foldEntry`) for each row folded into it, the station's
  * own row left out. `last`: the list of the publication before, or null. A station with no row in hand keeps its
- * last entries.
+ * last entries. A row the last list names, unchanged, keeps the entry it has there, with the distance of the day
+ * it folded if it folded by place; any other row that does not equal the station's is there by place and says so.
  */
 export function foldList(rows, stations, within, last = null) {
   const list = {}
   for (const number of stations) {
     const station = rows.find((row) => row.NORAD_CAT_ID === number)
     const kept = Array.isArray(last?.[String(number)]) ? last[String(number)] : null
-    if (station) list[String(number)] = foldedInto(rows, station, within, kept).filter((row) => row !== station).map(foldEntry)
+    const entryOf = (row) => kept?.find((entry) => isFoldEntry(row, entry)) ?? (sameElements(row, station, within) ? foldEntry(row) : foldEntry(row, nearStation(row, station, within)))
+    if (station) list[String(number)] = foldedInto(rows, station, within, kept).filter((row) => row !== station).map(entryOf)
     else if (kept) list[String(number)] = kept
   }
   return list
 }
+
+/** The entries of a fold list that say their row folded by place: each has its distance, whole metres, last. */
+export const foldedByPlace = (entries) => (Array.isArray(entries) ? entries.filter((entry) => Array.isArray(entry) && entry.length > FOLD_FIELDS.length + 1) : [])
 
 /**
  * The rows gathered by `sameElements`: for each row, the place in `rows` of the first row of its group. The one

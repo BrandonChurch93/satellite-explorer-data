@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { listLines } from '../src/data/families.js'
-import { ELEMENTS_HEADER, foldEntry, isFoldEntry } from '../src/data/orbit.js'
+import { ELEMENTS_HEADER, foldEntry, foldedByPlace, isFoldEntry } from '../src/data/orbit.js'
 import { tmpdir } from 'node:os'
 import { bandOf, boxMean, cellsOf, cloudOf, grayOf, gridFault, nextBands, plainWarmth, pngOf, readGrid, referenceOf, webpOf } from './clouds.mjs'
 import { dayWords, noteDay, statusWord } from './days.mjs'
@@ -190,7 +190,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
       note.own[key] = foldEntry(station)
     }
   }
-  // In words: how many rows each station holds, and which of them only the list keeps there.
+  // In words: how many rows each station holds, which of them are there by place (a docked ship the source gives a
+  // row of its own, with its greatest distance when it folded) and which only the list keeps there.
   const foldWords = (elements, list) => stations.map((number) => {
     const station = elements.find((row) => row.NORAD_CAT_ID === number)
     const entries = list[String(number)] ?? []
@@ -199,7 +200,8 @@ export async function runJob({ data, world, caller, folder, now, fetcher, wait, 
     const out = left.filter((one) => one.back === null).map((one) => one.row)
     const back = left.filter((one) => one.back === nowIso).map((one) => one.row)
     const rowsOf = (count) => `${count} row${count === 1 ? '' : 's'}`
-    return `${number}: ${entries.length} rows${lag.length > 0 ? `, ${lag.length} of them by the last list alone, their own rows unchanged (${lag.join(', ')})` : ''}${out.length > 0 ? `, ${rowsOf(out.length)} out of the fold that left while the station's row stood (${out.join(', ')})` : ''}${back.length > 0 ? `, ${rowsOf(back.length)} that left so folded again in this run (${back.join(', ')})` : ''}`
+    const near = foldedByPlace(entries)
+    return `${number}: ${entries.length} rows${near.length > 0 ? `, ${near.length} of them by place, within data.fold.nearMeters (${data.fold.nearMeters} m) of the station's row over a lap (${near.map((entry) => `${entry[0]} at ${entry[entry.length - 1]} m`).join(', ')})` : ''}${lag.length > 0 ? `, ${lag.length} of them by the last list alone, their own rows unchanged (${lag.join(', ')})` : ''}${out.length > 0 ? `, ${rowsOf(out.length)} out of the fold that left while the station's row stood (${out.join(', ')})` : ''}${back.length > 0 ? `, ${rowsOf(back.length)} that left so folded again in this run (${back.join(', ')})` : ''}`
   }).join('; ')
   const catalogInHand = () => (have('catalog.json') ? JSON.parse(read('catalog.json').toString('utf8')) : { made: null, owners: {}, rows: [] })
 

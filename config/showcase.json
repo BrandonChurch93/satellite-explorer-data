@@ -109,13 +109,15 @@
         "catalog": 51850,
         "folder": "GOES18",
         "layer": "GOES-West_ABI_GeoColor",
-        "over": "the Pacific"
+        "over": "the Pacific",
+        "gridLonDeg": -137
       },
       "east": {
         "catalog": 60133,
         "folder": "GOES19",
         "layer": "GOES-East_ABI_GeoColor",
-        "over": "the Americas"
+        "over": "the Americas",
+        "gridLonDeg": -75
       },
       "url": "https://cdn.star.nesdis.noaa.gov/{folder}/ABI/FD/GEOCOLOR/{name}",
       "stillSize": "1808x1808",
@@ -126,7 +128,13 @@
       "maxHeads": 6,
       "keepHours": 25,
       "credit": "GeoColor: CIRA/NOAA",
-      "fallback": "The GIBS GeoColor layer of that craft at the same time; then the last cached picture with its true time"
+      "fallback": "The GIBS GeoColor layer of that craft at the same time; then the last cached picture with its true time",
+      "captionRow": {
+        "678": 662,
+        "1808": 1780
+      },
+      "gridHeightM": 35786023,
+      "gridHalfRad": 0.151872
     },
     "gibs": {
       "base": "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/",
@@ -169,7 +177,9 @@
     "fold": {
       "meanMotion": 1e-8,
       "eccentricity": 1e-7,
-      "angleDeg": 0.0001
+      "angleDeg": 0.0001,
+      "nearMeters": 1000,
+      "nearSteps": 60
     },
     "moon": {
       "credit": "The Moon: NASA's Scientific Visualization Studio"
